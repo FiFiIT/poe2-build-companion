@@ -101,6 +101,7 @@ export interface SlotComparison {
 
 export interface Comparison {
   item: ItemInfo;
+  qualityNote?: string;
   before: Stats;
   slots: SlotComparison[];
 }
@@ -252,6 +253,7 @@ export type OverlayContent =
   | {
       kind: 'check';
       item: ItemInfo;
+      qualityNote?: string;
       verdicts: import('./verdict').SlotVerdict[];
       mainSkill?: string;
       ms: number;
@@ -266,6 +268,7 @@ export type OverlayContent =
 
 /** What the user asks for on the Upgrades page. */
 export interface UpgradeRequest {
+  league?: string;
   /** Budget per item. */
   budget: number;
   currency: 'divine' | 'exalted';
@@ -335,6 +338,7 @@ export interface UpgradeProgress {
 
 export interface UpgradeRun {
   running: boolean;
+  assisted?: boolean;
   league?: string;
   /** Exalted per Divine used for prices. */
   exaltedPerDivine?: number;

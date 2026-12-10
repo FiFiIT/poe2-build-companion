@@ -743,7 +743,7 @@ $('ninja-open').addEventListener('click', () => void api.openNinja());
 // ---------- Upgrades page ----------
 
 const UP_FORM_KEY = 'upgrades-form';
-interface UpForm { budget: number; currency: 'divine' | 'exalted'; dpsWeight: number; instantOnly: boolean; wornMinimum: boolean; slots?: string[] }
+interface UpForm { league?: string; budget: number; currency: 'divine' | 'exalted'; dpsWeight: number; instantOnly: boolean; wornMinimum: boolean; slots?: string[] }
 let upForm: UpForm = { budget: 2, currency: 'divine', dpsWeight: 0.5, instantOnly: true, wornMinimum: false };
 try {
   const saved = JSON.parse(localStorage.getItem(UP_FORM_KEY) ?? 'null') as Partial<UpForm> | null;
@@ -846,7 +846,7 @@ function updateUpNote() {
   $('up-note').textContent = upRun.running
     ? ''
     : n
-      ? `${n} slot${n === 1 ? '' : 's'} · up to ${n * 2} trade searches${n > 6 ? ' – a second full run right after may hit the trade site’s limit' : ''}`
+      ? 'Open the prepared links in your browser. Use search_upgrades via MCP to compare copied offers.'
       : 'Pick at least one slot.';
   $<HTMLButtonElement>('up-start').disabled = upRun.running || n === 0 || !current?.overview;
 }
@@ -907,14 +907,14 @@ function slotResult(r: UpgradeSlotResult): HTMLElement {
 
   const sub = el('div', 'up-slot-sub');
   if (r.current) sub.append(el('span', 'cur', r.current), ' · ');
-  sub.append(r.error ? 'search failed' : `${fmt(r.total)} listing${r.total === 1 ? '' : 's'} · ${r.evaluated} calculated${r.priceLevels && r.priceLevels > 1 ? ` from ${r.priceLevels} price levels` : ''}${r.overBudget ? ` · ${r.overBudget} over budget left out` : ''}`);
+  sub.append(r.error ? 'search failed' : upRun.assisted ? 'Search criteria ready' : `${fmt(r.total)} listing${r.total === 1 ? '' : 's'} · ${r.evaluated} calculated`);
 
   const head = el(
     'div',
     'up-slot-head',
     gearThumb(r.slot),
     el('div', '', el('div', 'up-slot-title', r.slot), sub),
-    r.error ? el('span', '') : best ? el('span', 'up-best yes', `Best ${signed(best.gain)}`) : el('span', 'up-best no', 'No upgrade in budget'),
+    r.error || upRun.assisted ? el('span', '') : best ? el('span', 'up-best yes', `Best ${signed(best.gain)}`) : el('span', 'up-best no', 'No upgrade in budget'),
   );
   const link = (cls: string, text: string, url: string, title: string) => {
     const a = el('a', cls, text);
@@ -940,12 +940,13 @@ function slotResult(r: UpgradeSlotResult): HTMLElement {
 
   const card = el('section', `card up-slot-card${best ? ' has-upgrade' : ''}`, head);
   if (r.searched?.length) {
-    card.append(el('div', 'up-searched', el('span', 'up-label', 'Searched for'), ...r.searched.map((x) => el('span', 'chip', x))));
+    card.append(el('div', 'up-searched', el('span', 'up-label', upRun.assisted ? 'Recommended mods' : 'Searched for'), ...r.searched.map((x) => el('span', 'chip', x))));
   }
   if (r.error) {
     card.append(el('p', 'up-msg error', r.error));
     return card;
   }
+  if (upRun.assisted) return card;
   if (r.candidates.length === 0) {
     card.append(el('p', 'up-msg', r.total ? 'None of the listings within the budget could be calculated.' : 'Nothing within the budget has enough of the mods your build needs.'));
     return card;
@@ -979,7 +980,7 @@ function renderUpgrades(r: UpgradeRun) {
     if (p) progress.append(el('b', '', `${p.slot}`), ` (${p.index + 1} of ${p.count}) – ${STEP_TEXT[p.step]}${p.step === 'wait' && p.waitS ? `, ${p.waitS} s` : ''}…`);
     else progress.append('Starting…');
   } else if (r.league) {
-    progress.append(`Searched ${r.results.length} slot${r.results.length === 1 ? '' : 's'} in ${r.league}`);
+    progress.append(`${r.assisted ? 'Prepared' : 'Searched'} ${r.results.length} slot${r.results.length === 1 ? '' : 's'} in ${r.league}`);
   }
   if (r.budgetExalted && r.exaltedPerDivine && r.league) progress.append(` · budget ${fmt(r.budgetExalted)} ex (1 div = ${fmt(r.exaltedPerDivine)} ex)`);
   const meter = $('up-meter');
@@ -991,7 +992,7 @@ function renderUpgrades(r: UpgradeRun) {
   // Zusammenfassung über alle Slots.
   const summary = $('up-summary');
   const found = r.results.flatMap((x) => x.candidates.filter((c) => c.upgrade).map((c) => ({ slot: x.slot, c })));
-  summary.hidden = r.results.length === 0 || r.running;
+  summary.hidden = r.results.length === 0 || r.running || r.assisted === true;
   if (!summary.hidden) {
     const top = [...found].sort((a, b) => b.c.gain - a.c.gain)[0];
     summary.className = `up-summary${found.length ? ' found' : ''}`;
@@ -1013,6 +1014,7 @@ function renderUpgrades(r: UpgradeRun) {
 }
 
 function syncUpForm() {
+  $<HTMLInputElement>('up-league').value = upForm.league ?? '';
   $<HTMLInputElement>('up-budget').value = String(upForm.budget);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#up-currency button')) b.classList.toggle('active', b.dataset.cur === upForm.currency);
   const d = Math.round(upForm.dpsWeight * 100);
@@ -1023,6 +1025,11 @@ function syncUpForm() {
   $<HTMLInputElement>('up-worn').checked = upForm.wornMinimum;
 }
 syncUpForm();
+
+$('up-league').addEventListener('input', (event) => {
+  upForm.league = (event.target as HTMLInputElement).value;
+  saveUpForm();
+});
 
 $('up-budget').addEventListener('input', (e) => {
   const n = Number((e.target as HTMLInputElement).value);
@@ -1062,7 +1069,7 @@ $('up-start').addEventListener('click', () => {
   }
   message('');
   void api
-    .startUpgrades({ budget, currency: upForm.currency, slots: chosenSlots(), dpsWeight: upForm.dpsWeight, instantOnly: upForm.instantOnly, wornMinimum: upForm.wornMinimum })
+    .startUpgrades({ league: upForm.league, budget, currency: upForm.currency, slots: chosenSlots(), dpsWeight: upForm.dpsWeight, instantOnly: upForm.instantOnly, wornMinimum: upForm.wornMinimum })
     .then(renderUpgrades);
 });
 $('up-cancel').addEventListener('click', () => api.cancelUpgrades());

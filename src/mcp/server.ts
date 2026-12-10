@@ -9,20 +9,20 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Engine } from '../main/engine';
 import { readBuildFile } from '../main/pobfile';
 import { decodeBuildCode } from '../shared/buildcode';
 import type { Comparison, Overview, StoredState } from '../shared/types';
 import { handleMessage, type ServerInfo, type Tool } from './protocol';
-import { candidateSummary, changeSummary, characterSummary, comparisonSummary, defenceSummary, skillDetails, statsSummary } from './tools';
+import { changeSummary, characterSummary, comparisonSummary, defenceSummary, skillDetails, statsSummary } from './tools';
 import { encodeBuildCode } from '../shared/buildcode';
 import { findBuildsDir, listBuildFiles } from '../main/pobfile';
 import { UPGRADE_SLOTS } from '../shared/upgrades';
-import { runUpgradeSearch } from '../main/upgradesearch';
-import { fetchCurrencyRates, fetchLeagues } from '@poe2/core/ninja';
-import { RateLimitError, TradeClient } from '@poe2/core/trade';
+import { evaluateCandidates, optimizeEquipment, recommendSearch, rankingModes, type AssistedRequest, type ManualCandidate, type Ranking, type SetCalculations } from '../main/assistedtrade';
+import { fetchLeagues } from '@poe2/core/ninja';
 import { buildPriceIndex, checkPairs, fetchPairs, makeFetchJson, type PriceIndex, type PriceMatch } from '@poe2/core/prices';
-import type { EquipRecord, Stats, UpgradeRequest } from '../shared/types';
+import type { EquipRecord, Stats } from '../shared/types';
 import { buildFromLink, looksLikeLink } from '../shared/targetlink';
 import { makeTarget, targetProgress } from '../shared/targetstore';
 import { parseTargetBuild } from '../shared/targets';
@@ -62,6 +62,9 @@ function readStore(): StoredState | null {
 }
 
 const engine = new Engine(join(__dirname, 'engine.js'), pobDir, err);
+const callContext = new AsyncLocalStorage<AbortSignal>();
+const request = <T>(cmd: string, args: Record<string, unknown>, timeout: number) =>
+  engine.request<T>(cmd, args, timeout, callContext.getStore());
 let loaded: { key: string; overview: Overview; source: string } | null = null;
 
 /** The build as the app has it: the watched PoB file when there is one (always fresh), else the stored code. */
@@ -93,7 +96,7 @@ async function currentBuild(): Promise<{ overview: Overview; source: string }> {
   const equips = (b.equips ?? []).map((e) => ({ slot: e.slot, itemText: e.itemText }));
   key += `|${JSON.stringify(equips)}`;
   if (loaded?.key !== key) {
-    const { result } = await engine.request<Overview>('load', { xml, equips }, 120_000);
+    const { result } = await request<Overview>('load', { xml, equips }, 120_000);
     loaded = { key, overview: result, source };
   }
   return loaded;
@@ -134,7 +137,7 @@ const tools: Tool[] = [
       await currentBuild();
       const text = String(args.item_text);
       if (!/^Item Class:/m.test(text) || !/^Rarity:/m.test(text)) throw new Error('This is not an item text. It must contain the "Item Class:" and "Rarity:" lines.');
-      const { result } = await engine.request<Comparison>('compare', { itemText: text }, 60_000);
+      const { result } = await request<Comparison>('compare', { itemText: text }, 60_000);
       return comparisonSummary(result);
     },
   },
@@ -195,6 +198,7 @@ const tools: Tool[] = [
 // ---------- weitere Werkzeuge ----------
 
 const ua = () => `poe2-build-companion-mcp/${version()}`;
+const assistedSlots = [...UPGRADE_SLOTS, 'Weapon 1 Swap', 'Weapon 2 Swap'];
 /** Das zuletzt per Hotkey geprüfte Item – die App legt es dafür in last-item.json ab. */
 const lastItemFile = () => join(userData, 'last-item.json');
 
@@ -247,7 +251,7 @@ const moreTools: Tool[] = [
       } catch {
         throw new Error('No item checked yet. In game, hover over an item and press the item check hotkey of PoE2 Build Companion.');
       }
-      const { result } = await engine.request<Comparison>('compare', { itemText: last.text }, 60_000);
+      const { result } = await request<Comparison>('compare', { itemText: last.text }, 60_000);
       return { checkedAt: last.at, ...comparisonSummary(result) };
     },
   },
@@ -267,7 +271,7 @@ const moreTools: Tool[] = [
       await currentBuild();
       const mods = (Array.isArray(args.mods) ? args.mods : [args.mods]).map(String).filter((m) => m.trim()).slice(0, 20);
       if (!mods.length) throw new Error('Give at least one modifier line.');
-      const { result } = await engine.request<{ applied: string[]; unknown: string[]; before: Stats; after: Stats }>('whatIf', { mods }, 60_000);
+      const { result } = await request<{ applied: string[]; unknown: string[]; before: Stats; after: Stats }>('whatIf', { mods }, 60_000);
       return { applied: result.applied, ...(result.unknown.length ? { notUnderstood: result.unknown } : {}), ...changeSummary(result.before, result.after) };
     },
   },
@@ -330,7 +334,7 @@ const moreTools: Tool[] = [
       await currentBuild();
       const text = String(args.item_text);
       if (!/^Item Class:/m.test(text) || !/^Rarity:/m.test(text)) throw new Error('This is not an item text. It must contain the "Item Class:" and "Rarity:" lines.');
-      const { result } = await engine.request<Comparison>('compare', { itemText: text }, 60_000);
+      const { result } = await request<Comparison>('compare', { itemText: text }, 60_000);
       const slots = result.slots.map((s) => s.slot);
       if (!slots.length) throw new Error('This item does not go into any of the equipment slots.');
       const slot = typeof args.slot === 'string' && args.slot.trim() ? args.slot.trim() : slots.length === 1 ? slots[0] : null;
@@ -387,69 +391,104 @@ const moreTools: Tool[] = [
   },
   {
     name: 'search_upgrades',
-    title: 'Search the trade site for upgrades',
-    description:
-      'Searches the official trade site (anonymously) for items within a budget that beat the worn gear, and lets Path of Building calculate every listing. Returns the best listings per slot with price, DPS/EHP change and a link – buying stays with the player. ' +
-      'Takes about 10–30 s per slot; the trade site allows only a few searches per minute, so search at most 3 slots per call and wait a few minutes between big runs.',
+    title: 'Plan a manual Trade search or compare supplied items',
+    description: 'Generates character-specific Trade criteria, compares manually copied items, or ranks full equipment combinations under a shared budget in PoB. Listing observations and estimates are labeled separately. The tool makes no Trade requests.',
     inputSchema: {
       type: 'object',
       properties: {
-        slots: { type: 'array', items: { type: 'string', enum: [...UPGRADE_SLOTS] }, description: 'Slots to search, at most 3.' },
-        budget: { type: 'number', description: 'Budget per item.' },
-        currency: { type: 'string', enum: ['divine', 'exalted'], description: 'Currency of the budget (default divine).' },
-        damage_weight: { type: 'number', description: 'How much damage counts vs. defence, 0–1 (default 0.5).' },
-        instant_buyout_only: { type: 'boolean', description: 'Only listings with instant buyout (default true).' },
+        slots: { type: 'array', minItems: 1, maxItems: 3, items: { type: 'string', enum: assistedSlots } },
+        league: { type: 'string', description: 'Exact league name on the Trade website.' },
+        budget: { type: 'number', exclusiveMinimum: 0 },
+        budget_scope: { type: 'string', enum: ['per_item', 'total'], description: 'Use total to optimize across all submitted slots under one budget. Maximum 64 affordable combinations.' },
+        currency: { type: 'string', enum: ['divine', 'exalted'] },
+        damage_weight: { type: 'number', minimum: 0, maximum: 1 },
+        instant_buyout_only: { type: 'boolean' },
+        worn_minimum: { type: 'boolean' },
+        rank_by: { type: 'string', enum: [...rankingModes], description: 'Maximum hit uses the lowest of the five damage-type max hits.' },
+        candidates: {
+          type: 'array', minItems: 1, maxItems: 20,
+          items: {
+            type: 'object', additionalProperties: false,
+            properties: {
+              slot: { type: 'string', enum: assistedSlots },
+              item_text: { type: 'string', maxLength: 20000 },
+              price: { type: 'number', exclusiveMinimum: 0 },
+              currency: { type: 'string', enum: ['divine', 'exalted'] },
+              price_source: { type: 'string', enum: ['observed_listing', 'estimate'] },
+              listing_id: { type: 'string', maxLength: 200, description: 'Optional identifier entered by the user. Reuse it for the same listing to prevent buying it twice in a set.' },
+            },
+            required: ['slot', 'item_text', 'price', 'currency', 'price_source'],
+          },
+        },
       },
-      required: ['slots', 'budget'],
+      required: ['slots', 'league', 'budget', 'currency'],
       additionalProperties: false,
     },
     run: async (args) => {
-      const { overview } = await currentBuild();
-      const slots = (Array.isArray(args.slots) ? args.slots : [args.slots]).map(String).filter((s) => (UPGRADE_SLOTS as readonly string[]).includes(s));
-      if (!slots.length) throw new Error(`Pick slots from: ${UPGRADE_SLOTS.join(', ')}.`);
-      if (slots.length > 3) throw new Error('At most 3 slots per call – the trade site allows only a few searches per minute.');
-      const budget = Number(args.budget);
-      if (!(budget > 0)) throw new Error('The budget must be more than 0.');
-      const req: UpgradeRequest = {
-        budget,
-        currency: args.currency === 'exalted' ? 'exalted' : 'divine',
-        slots,
-        dpsWeight: typeof args.damage_weight === 'number' ? Math.min(1, Math.max(0, args.damage_weight)) : 0.5,
-        instantOnly: args.instant_buyout_only !== false,
-      };
-      const league = await leagueName();
-      const rates = await fetchCurrencyRates(league, ua());
-      trade ??= new TradeClient(ua());
-      try {
-        const results = await runUpgradeSearch(req, overview.gear, {
-          engine: async (cmd, a) => (await engine.request(cmd, a, 120_000)).result as never,
-          trade,
-          rates,
-          league,
-        });
-        return {
-          league,
-          budget: `${req.budget} ${req.currency}`,
-          exaltedPerDivine: rates.exaltedPerDivine,
-          slots: results.map((r) => ({
-            slot: r.slot,
-            current: r.current,
-            ...(r.error ? { error: r.error } : {}),
-            listingsFound: r.total,
-            calculated: r.evaluated,
-            ...(r.tradeUrl ? { tradeSearch: r.tradeUrl } : {}),
-            best: r.candidates.map(candidateSummary),
-          })),
-        };
-      } catch (err) {
-        if (err instanceof RateLimitError) throw new Error(`The trade site's search limit is reached – try again in about ${Math.ceil(err.waitMs / 60_000)} min.`);
-        throw err;
+      const slots = Array.isArray(args.slots) ? [...new Set(args.slots)] : [];
+      if (slots.length < 1 || slots.length > 3 || slots.some((slot) => !assistedSlots.includes(slot))) {
+        throw new Error('Choose one to three supported equipment slots.');
       }
+      const league = typeof args.league === 'string' ? args.league.trim() : '';
+      const { budget, currency } = args;
+      if (!league || league.length > 100 || typeof budget !== 'number' || !Number.isFinite(budget) || budget <= 0 ||
+          (currency !== 'divine' && currency !== 'exalted')) {
+        throw new Error('Provide a league, a positive budget and its currency (divine or exalted).');
+      }
+      const dpsWeight = args.damage_weight ?? 0.5;
+      if (typeof dpsWeight !== 'number' || !Number.isFinite(dpsWeight) || dpsWeight < 0 || dpsWeight > 1) throw new Error('Damage weight must be between 0 and 1.');
+      const rankBy = args.rank_by ?? 'weighted';
+      if (!(rankingModes as readonly unknown[]).includes(rankBy)) throw new Error('Unknown ranking mode.');
+      const budgetScope = args.budget_scope ?? 'per_item';
+      if (budgetScope !== 'per_item' && budgetScope !== 'total') throw new Error('Unknown budget scope.');
+      const req: AssistedRequest = { league, budget, currency, dpsWeight, instantOnly: args.instant_buyout_only !== false, wornMinimum: args.worn_minimum === true };
+      const candidates = new Map<string, ManualCandidate[]>();
+      if (args.candidates !== undefined) {
+        if (!Array.isArray(args.candidates) || !args.candidates.length || args.candidates.length > 20) throw new Error('Submit one to twenty candidates.');
+        for (const [index, raw] of args.candidates.entries()) {
+          if (!raw || typeof raw !== 'object') throw new Error('Invalid candidate.');
+          const { slot, item_text, price, currency: paidIn, price_source, listing_id } = raw;
+          if (!slots.includes(slot) || typeof item_text !== 'string' || !item_text.trim() || item_text.length > 20000 ||
+              typeof price !== 'number' || !Number.isFinite(price) || price <= 0 ||
+              (paidIn !== 'divine' && paidIn !== 'exalted') || (price_source !== 'observed_listing' && price_source !== 'estimate') ||
+              (listing_id !== undefined && (typeof listing_id !== 'string' || !listing_id.trim() || listing_id.length > 200))) {
+            throw new Error('Candidate ' + (index + 1) + ' needs a selected slot, complete item text, price, currency and price source.');
+          }
+          const items = candidates.get(slot) ?? [];
+          items.push({ id: String(index + 1), itemText: item_text, amount: price, currency: paidIn, priceSource: price_source, listingId: listing_id?.trim() });
+          candidates.set(slot, items);
+        }
+      }
+      const { overview } = await currentBuild();
+      if (budgetScope === 'total' && candidates.size) {
+        const sets = await optimizeEquipment(async (options) =>
+          options.length ? (await engine.evaluateSets<SetCalculations>(options, 120_000, callContext.getStore())).result
+            : { before: overview.stats, results: [] }, candidates, req, rankBy as Ranking);
+        return { league, budget, currency, budgetScope, mainSkill: overview.mainSkill, weaponSet: overview.weaponSet, ...sets };
+      }
+      const calculate = async <T>(cmd: string, a: Record<string, unknown>) => (await request<T>(cmd, a, 120_000)).result;
+      const results = [];
+      for (const slot of slots) {
+        const items = candidates.get(slot);
+        callContext.getStore()?.throwIfAborted();
+        const equipped = overview.gear.find((g) => g.slot === slot);
+        if (equipped?.set && equipped.set !== overview.weaponSet) {
+          results.push({ slot, error: 'Slot is inactive for the current main skill. Select the matching weapon set in PoB and save the testing copy.' });
+          continue;
+        }
+        try {
+          if (items) results.push(await evaluateCandidates(calculate, slot, items, req, rankBy as Ranking));
+          else results.push(await recommendSearch(calculate, slot, equipped?.item ?? null, req));
+        } catch (error) {
+          callContext.getStore()?.throwIfAborted();
+          results.push({ slot, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return { league, budget, currency, budgetScope, mainSkill: overview.mainSkill, weaponSet: overview.weaponSet, slots: results };
     },
   },
 ];
 tools.push(...moreTools);
-let trade: TradeClient | null = null;
 
 const info: ServerInfo = {
   name: 'poe2-build-companion',
@@ -461,11 +500,36 @@ const info: ServerInfo = {
 };
 
 const rl = createInterface({ input: process.stdin });
+const inFlight = new Map<string | number, AbortController>();
+let callQueue = Promise.resolve();
 rl.on('line', (line) => {
   if (!line.trim()) return;
-  void handleMessage(line, info, tools).then((res) => {
-    if (res) process.stdout.write(JSON.stringify(res) + '\n');
-  });
+  let message: { id?: string | number; method?: string; params?: { requestId?: string | number } } | null = null;
+  try { message = JSON.parse(line); } catch { /* The protocol handler reports malformed input. */ }
+  if (message?.method === 'notifications/cancelled') {
+    const id = message.params?.requestId;
+    if (id !== undefined) inFlight.get(id)?.abort();
+    return;
+  }
+  const respond = async () => {
+    const response = await handleMessage(line, info, tools);
+    if (response) process.stdout.write(JSON.stringify(response) + '\n');
+  };
+  if (message?.method !== 'tools/call' || message.id == null) {
+    void respond();
+    return;
+  }
+  const id = message.id;
+  const controller = new AbortController();
+  inFlight.set(id, controller);
+  // Keep selection/loading of the build and its calculation in the same queued operation.
+  callQueue = callQueue.then(async () => {
+    try {
+      if (!controller.signal.aborted) await callContext.run(controller.signal, respond);
+    } finally {
+      inFlight.delete(id);
+    }
+  }).catch((error: Error) => { err(error.message); });
 });
 rl.on('close', () => {
   engine.stop();

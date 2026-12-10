@@ -25,10 +25,8 @@ import type { McpSetup,
   UpgradeRequest,
   UpgradeRun,
 } from '../shared/types';
-import { fetchCurrencyRates, fetchLeagues, type CurrencyRates } from '@poe2/core/ninja';
-import { RateLimitError, TradeClient } from '@poe2/core/trade';
+import { recommendSearch } from './assistedtrade';
 import { UPGRADE_SLOTS, weightedSearchUrl, type TradeQuery } from '../shared/upgrades';
-import { runUpgradeSearch, SearchCancelled } from './upgradesearch';
 import { fitForSlot, parseTargetBuild, type Fit, type TargetBuild } from '../shared/targets';
 import { buildFromLink } from '../shared/targetlink';
 import { makeTarget, targetName } from '../shared/targetstore';
@@ -502,6 +500,7 @@ async function itemCheck(textOverride?: string) {
     showOverlay({
       kind: 'check',
       item: result.item,
+      qualityNote: result.qualityNote,
       verdicts,
       mainSkill: overview.mainSkill,
       ms,
@@ -556,7 +555,7 @@ function registerIpc() {
   ipcMain.handle('upgrades:get', () => upgradeRun);
   ipcMain.handle('upgrades:start', (_e, req: unknown) => startUpgradeSearch(req));
   ipcMain.on('upgrades:cancel', () => {
-    upgradeCancel = true;
+    upgradeAbort?.abort();
   });
 
   // Reads the clipboard exactly once, when the user clicks the button.
@@ -742,131 +741,77 @@ function registerIpc() {
 }
 
 // ---------- Upgrade search ----------
-// Only on the user's click: anonymous trade searches (no login, no POESESSID, no PoB OAuth token),
-// within GGG's reported rate limits. Buying stays with the user – the app only links the trade site.
-
-let trade: TradeClient | null = null;
-let ratesCache: CurrencyRates | null = null;
-const RATES_TTL_MS = 30 * 60_000;
+// Assisted Trade builds browser search criteria locally. Market data stays outside the engine.
 let upgradeRun: UpgradeRun = { running: false, results: [] };
-let upgradeCancel = false;
-
+let upgradeAbort: AbortController | null = null;
 const pushUpgrades = () => mainWin?.webContents.send('upgrades:changed', upgradeRun);
 
-/** The build's league (poe.ninja builds know it), otherwise the current challenge league. */
-async function tradeLeague(): Promise<string> {
-  if (store.build?.leagueName) return store.build.leagueName;
-  return (await fetchLeagues(userAgent()))[0];
-}
-
-/** poe.ninja exchange rates of the league, at most one request per 30 minutes. */
-async function currentRates(league: string): Promise<CurrencyRates> {
-  if (!ratesCache || ratesCache.league !== league || Date.now() - ratesCache.fetchedAt > RATES_TTL_MS) {
-    ratesCache = await fetchCurrencyRates(league, userAgent());
-  }
-  return ratesCache;
-}
-
-/**
- * Item check: Path of Building's weighted search for a slot, opened in the browser (the trade site runs it
- * for the signed-in user; the app sends no trade request). Weighting and budget as on the Upgrades page.
- */
 async function openWeightedSearch(slot: string, raw: unknown): Promise<{ ok: boolean; error?: string }> {
   if (!(UPGRADE_SLOTS as readonly string[]).includes(slot)) return { ok: false, error: 'No weighted search for this slot.' };
   if (!overview) return { ok: false, error: 'Load your build first.' };
   const o = (raw ?? {}) as Record<string, unknown>;
+  const league = typeof o.league === 'string' ? o.league.trim() : store.build?.leagueName;
+  if (!league) return { ok: false, error: 'Enter the Trade league on the Upgrades page first.' };
+  const budget = Number(o.budget);
   const dps = Number.isFinite(Number(o.dpsWeight)) ? Math.min(1, Math.max(0, Number(o.dpsWeight))) : 0.5;
   try {
-    const { result } = await engine.request<{ query: TradeQuery }>('upgradeQuery', { slot, dpsWeight: dps, ehpWeight: 1 - dps, instantOnly: o.instantOnly !== false }, 120_000);
-    const league = await tradeLeague();
-    const budget = Number(o.budget);
-    let maxExalted = 0;
-    if (Number.isFinite(budget) && budget > 0) {
-      maxExalted = o.currency === 'exalted' ? budget : budget * (await currentRates(league)).exaltedPerDivine;
-    }
-    void shell.openExternal(weightedSearchUrl(league, result.query, maxExalted > 0 ? maxExalted : null));
-    log(`weighted search opened for ${slot}`);
+    const { result } = await engine.request<{ query: TradeQuery }>('upgradeQuery', {
+      slot, dpsWeight: dps, ehpWeight: 1 - dps, instantOnly: o.instantOnly !== false,
+      maxPrice: Number.isFinite(budget) && budget > 0 ? budget : undefined,
+      maxPriceType: o.currency === 'exalted' ? 'exalted' : 'divine',
+    }, 120_000);
+    await shell.openExternal(weightedSearchUrl(league, result.query, null));
     return { ok: true };
-  } catch (err) {
-    return { ok: false, error: message(err) };
+  } catch (error) {
+    return { ok: false, error: message(error) };
   }
-}
-
-function sanitizeUpgradeRequest(v: unknown): UpgradeRequest | null {
-  if (!v || typeof v !== 'object') return null;
-  const r = v as Record<string, unknown>;
-  const budget = Number(r.budget);
-  if (!Number.isFinite(budget) || budget <= 0 || budget > 100_000) return null;
-  const slots = Array.isArray(r.slots) ? (UPGRADE_SLOTS as readonly string[]).filter((s) => (r.slots as unknown[]).includes(s)) : [];
-  if (slots.length === 0) return null;
-  const dpsWeight = Number(r.dpsWeight);
-  return {
-    budget,
-    currency: r.currency === 'exalted' ? 'exalted' : 'divine',
-    slots,
-    dpsWeight: Number.isFinite(dpsWeight) ? Math.min(1, Math.max(0, dpsWeight)) : 0.5,
-    instantOnly: r.instantOnly !== false,
-    wornMinimum: r.wornMinimum === true,
-  };
 }
 
 async function startUpgradeSearch(raw: unknown): Promise<UpgradeRun> {
   if (upgradeRun.running) return upgradeRun;
-  const req = sanitizeUpgradeRequest(raw);
-  if (!req) return { running: false, results: [], error: 'Enter a budget and pick at least one slot.' };
   const ov = overview;
   if (!ov) return { running: false, results: [], error: 'Load your build first.' };
-
-  upgradeCancel = false;
-  upgradeRun = { running: true, results: [] };
-  pushUpgrades();
-  const started = Date.now();
+  const input = (raw ?? {}) as Partial<UpgradeRequest>;
+  const league = typeof input.league === 'string' ? input.league.trim() : '';
+  const budget = input.budget;
+  const currency = input.currency;
+  const slots = Array.isArray(input.slots) ? UPGRADE_SLOTS.filter((slot) => input.slots!.includes(slot)) : [];
+  if (!league || league.length > 100 || !Number.isFinite(budget) || budget! <= 0 ||
+      (currency !== 'exalted' && currency !== 'divine') || !slots.length) {
+    return { running: false, results: [], error: 'Enter the Trade league, budget and currency, then pick at least one slot.' };
+  }
+  const controller = new AbortController();
+  upgradeAbort = controller;
+  upgradeRun = { running: true, assisted: true, league, results: [] };
+  const calculate = async <T>(cmd: string, args: Record<string, unknown>) =>
+    (await engine.request<T>(cmd, args, 120_000, controller.signal)).result;
   try {
-    const league = await tradeLeague();
-    const rates = await currentRates(league);
-    trade ??= new TradeClient(userAgent());
-    upgradeRun.league = league;
-    upgradeRun.exaltedPerDivine = rates.exaltedPerDivine;
-    upgradeRun.budgetExalted = req.currency === 'exalted' ? req.budget : Math.floor(req.budget * rates.exaltedPerDivine);
-    pushUpgrades();
-    log(`upgrade search: ${req.slots.join(', ')} in ${league}, budget ${req.budget} ${req.currency}`);
-
-    await runUpgradeSearch(req, ov.gear, {
-      engine: async (cmd, args) => (await engine.request(cmd, args, 120_000)).result as never,
-      trade,
-      rates,
-      league,
-      // A different build is loaded → the numbers would be wrong.
-      cancelled: () => upgradeCancel || overview !== ov,
-      onProgress: (p) => {
-        upgradeRun.progress = p;
-        pushUpgrades();
-      },
-      onSlotDone: (r) => {
-        upgradeRun.results.push(r);
-        if (r.error) log(`upgrade search ${r.slot}: ${r.error}`);
-        pushUpgrades();
-      },
-    });
-    log(`upgrade search done in ${Date.now() - started} ms`);
-  } catch (err) {
-    if (err instanceof SearchCancelled) upgradeRun.error = overview !== ov ? 'Stopped: a different build was loaded.' : 'Search cancelled.';
-    else if (err instanceof RateLimitError) {
-      const min = Math.ceil(err.waitMs / 60_000);
-      upgradeRun.error = err.fromServer
-        ? `The trade site paused searches for about ${min} min – the search stopped here. Try again later.`
-        : `The trade site's search limit is used up for about ${min} min – the search stopped here so it is not exceeded. Try again later.`;
-      log(`upgrade search: rate limit ${err.fromServer ? 'from the trade site (429)' : 'held back locally'}, ${Math.ceil(err.waitMs / 1000)} s`);
+    for (const [index, slot] of slots.entries()) {
+      if (overview !== ov) throw new Error('The active build changed.');
+      controller.signal.throwIfAborted();
+      upgradeRun.progress = { slot, index, count: slots.length, step: 'weights' };
+      pushUpgrades();
+      const dpsWeight = typeof input.dpsWeight === 'number' && Number.isFinite(input.dpsWeight) ? Math.min(1, Math.max(0, input.dpsWeight)) : 0.5;
+      const result = await recommendSearch(calculate, slot, ov.gear.find((g) => g.slot === slot)?.item ?? null, {
+        league, budget: budget!, currency, dpsWeight, instantOnly: input.instantOnly !== false, wornMinimum: input.wornMinimum === true,
+      });
+      if (overview !== ov) throw new Error('The active build changed.');
+      upgradeRun.results.push({
+        slot, current: result.current, candidates: [], total: 0, evaluated: 0, weightedUrl: result.searchUrl,
+        searched: result.criteria.recommended.map((stat) => stat.atLeast == null ? stat.label : stat.label + ' ≥ ' + stat.atLeast),
+      });
     }
-    else upgradeRun.error = message(err);
-    log(`upgrade search stopped: ${upgradeRun.error}`);
+  } catch (error) {
+    upgradeRun.error = controller.signal.aborted ? 'Search preparation cancelled.' : message(error);
   } finally {
+    upgradeAbort = null;
     upgradeRun.running = false;
     delete upgradeRun.progress;
     pushUpgrades();
   }
   return upgradeRun;
 }
+
 
 // ---------- Window ----------
 

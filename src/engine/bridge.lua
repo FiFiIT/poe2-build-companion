@@ -258,30 +258,39 @@ local function parseItem(text)
 	if not item.base then
 		error("Path of Building does not know this item base", 0)
 	end
-	item:NormaliseQuality()
-	item:BuildModList()
-	return item
+	local qualityNote
+	local qualityLine = ("\n" .. text):match("\nQuality:([^\r\n]*)")
+	if qualityLine then
+		local explicitQuality = tonumber((qualityLine:match("^%s*([+-]?%d+)")))
+		if not explicitQuality or explicitQuality ~= item.quality then
+			error("Path of Building did not preserve the supplied item quality", 0)
+		end
+	elseif item.quality ~= nil then
+		qualityNote = "No quality was supplied. PoB used " .. tostring(item.quality) .. "%."
+	end
+	return item, qualityNote
 end
 
 -- Puts items into slots of the loaded build, like equipping them in PoB, and recalculates.
 -- Returns one result per entry: { ok = true } or { error = "..." }.
-local function applyEquips(equips)
+local function applyEquips(equips, detailed)
 	local itemsTab = build.itemsTab
 	local results = {}
 	for i, e in ipairs(equips or {}) do
-		local ok, err = pcall(function()
+		local ok, result = pcall(function()
 			local slot = itemsTab.slots[e.slot]
 			if not slot then
 				error("unknown slot " .. tostring(e.slot), 0)
 			end
-			local item = parseItem(e.itemText)
+			local item, qualityNote = parseItem(e.itemText)
 			if not itemsTab:IsItemValidForSlot(item, e.slot) then
 				error("this item does not fit into " .. e.slot, 0)
 			end
 			itemsTab:AddItem(item, true)
 			slot:SetSelItemId(item.id)
+			return detailed and { ok = true, itemId = item.id, item = describeItem(item), qualityNote = qualityNote } or { ok = true }
 		end)
-		results[i] = ok and { ok = true } or { error = tostring(err) }
+		results[i] = ok and result or { error = tostring(result) }
 	end
 	if #results > 0 then
 		itemsTab:PopulateSlots()
@@ -309,16 +318,68 @@ local function ensureMainSkill()
 	mainSkillAuto = true
 end
 
-function handlers.load(req)
+local function loadState(req)
 	loadBuildFromXML(req.xml, req.name or "")
 	if not build.calcsTab.mainOutput then
 		error("The build could not be calculated")
 	end
-	local equips = applyEquips(req.equips)
+	return applyEquips(req.equips)
+end
+
+function handlers.load(req)
+	local equips = loadState(req)
 	ensureMainSkill()
 	local res = overview()
 	res.equips = #equips > 0 and equips or JSON_NULL
 	return res
+end
+
+-- Only called in a disposable worker. Each alternative starts with a fresh import of the committed state.
+function handlers.evaluateSets(req)
+	local function loadBaseline()
+		loadState(req.load)
+		ensureMainSkill()
+		for _, equip in ipairs(req.equips) do
+			local result = applyEquips({ equip })[1]
+			if result.error then error(result.error, 0) end
+		end
+	end
+	loadBaseline()
+	local before = pickStats(build.calcsTab.mainOutput)
+	local baselineSkill = mainSkillName()
+	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
+	local results = {}
+	for index, set in ipairs(req.sets) do
+		if index > 1 then loadBaseline() end
+		local ok, result = pcall(function()
+			local slots = build.itemsTab.slots
+			local replaced = {}
+			for i, entry in ipairs(set.items) do
+				local slot = slots[entry.slot]
+				if not slot or slot.inactive or (slot.weaponSet and slot.weaponSet ~= weaponSet) then
+					error("slot is not active for the selected main skill: " .. entry.slot, 0)
+				end
+				local current = build.itemsTab.items[slot.selItemId]
+				replaced[i] = current and (current.title or current.name) or JSON_NULL
+			end
+			local changes = applyEquips(set.items, true)
+			if mainSkillName() ~= baselineSkill or (build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1) ~= weaponSet then
+				error("equipment changed the selected main skill or its weapon set", 0)
+			end
+			local items = {}
+			for i, change in ipairs(changes) do
+				local entry = set.items[i]
+				if change.error then error(entry.slot .. ": " .. change.error, 0) end
+				if slots[entry.slot].selItemId ~= change.itemId then
+					error("the candidate could not stay equipped in " .. entry.slot, 0)
+				end
+				items[i] = { key = entry.key, slot = entry.slot, replaces = replaced[i], item = change.item, qualityNote = change.qualityNote }
+			end
+			return { key = set.key, items = items, after = pickStats(build.calcsTab.mainOutput) }
+		end)
+		results[index] = ok and result or { key = set.key, error = tostring(result) }
+	end
+	return { before = before, results = results }
 end
 
 function handlers.overview()
@@ -336,7 +397,7 @@ end
 
 -- Compares an item (game copy text) against what is equipped, in every slot it fits.
 function handlers.compare(req)
-	local item = parseItem(req.itemText)
+	local item, qualityNote = parseItem(req.itemText)
 
 	local itemsTab = build.itemsTab
 	local calcFunc, base = build.calcsTab:GetMiscCalculator()
@@ -363,7 +424,7 @@ function handlers.compare(req)
 			}
 		end
 	end
-	return { item = describeItem(item), slots = results, before = before }
+	return { item = describeItem(item), slots = results, before = before, qualityNote = qualityNote }
 end
 
 -- "What if": adds mod lines as PoB custom modifiers (like PoB's Config tab), recalculates, removes them
@@ -371,7 +432,7 @@ end
 function handlers.whatIf(req)
 	local configTab = build.configTab
 	local set = configTab.configSets[configTab.activeConfigSetId]
-	set.customModsList = set.customModsList or {}
+	local originalMods = set.customModsList
 	local lines, unknown = {}, {}
 	for _, line in ipairs(req.mods or {}) do
 		local stripped = tostring(line):match("^%s*(.-)%s*$")
@@ -387,6 +448,7 @@ function handlers.whatIf(req)
 	local before = pickStats(build.calcsTab.mainOutput)
 	local after = before
 	if #lines > 0 then
+		set.customModsList = originalMods or {}
 		local block = { title = "Build Companion what-if", enabled = true, text = table.concat(lines, "\n") }
 		table.insert(set.customModsList, block)
 		local ok, err = pcall(function()
@@ -400,9 +462,15 @@ function handlers.whatIf(req)
 				table.remove(set.customModsList, i)
 			end
 		end
-		configTab:BuildModList()
-		build.buildFlag = true
-		runCallback("OnFrame")
+		set.customModsList = originalMods
+		local restored, restoreErr = pcall(function()
+			configTab:BuildModList()
+			build.buildFlag = true
+			runCallback("OnFrame")
+		end)
+		if not restored then
+			return { engineInvalid = true, error = "Could not restore the build: " .. tostring(restoreErr) }
+		end
 		if not ok then
 			error(err, 0)
 		end
@@ -419,16 +487,20 @@ function handlers.evaluate(req)
 	if not slot then
 		error("unknown slot " .. tostring(req.slot), 0)
 	end
+	local weaponSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet or 1
+	if slot.inactive or (slot.weaponSet and slot.weaponSet ~= weaponSet) then
+		error("slot is not active for the selected main skill: " .. req.slot, 0)
+	end
 	local calcFunc, base = build.calcsTab:GetMiscCalculator()
 	local current = itemsTab.items[slot.selItemId]
 	local results = {}
 	for _, entry in ipairs(req.items or {}) do
 		local ok, res = pcall(function()
-			local item = parseItem(entry.itemText)
+			local item, qualityNote = parseItem(entry.itemText)
 			if not itemsTab:IsItemValidForSlot(item, req.slot) then
 				error("does not fit " .. req.slot, 0)
 			end
-			return { key = entry.key, item = describeItem(item), after = pickStats(calcFunc({ repSlotName = req.slot, repItem = item }, req.fullDps)) }
+			return { key = entry.key, item = describeItem(item), qualityNote = qualityNote, after = pickStats(calcFunc({ repSlotName = req.slot, repItem = item }, req.fullDps)) }
 		end)
 		results[#results + 1] = ok and res or { key = entry.key, error = tostring(res) }
 	end
@@ -444,6 +516,12 @@ function handlers.upgradeQuery(req)
 	if not slot then
 		error("unknown slot " .. tostring(req.slot), 0)
 	end
+	-- The upstream generator can download Trade stats if its bundled data is missing.
+	local queryMods = io.open("Data/QueryMods.lua", "r")
+	if not queryMods then
+		error("Offline PoB Trade modifier data is missing", 0)
+	end
+	queryMods:close()
 	local gen = new("TradeQueryGenerator"):TradeQueryGenerator({ itemsTab = build.itemsTab })
 	-- 1 = instant buyout only ("securable"), 2 = instant buyout and in person ("available")
 	gen.tradeTypeIndex = req.instantOnly == false and 2 or 1

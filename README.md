@@ -59,40 +59,17 @@ setup (**Build source**, **AI connection**) and **How to use**, a step-by-step g
 the next upgrade. While Path of Building starts, the character page says so instead of staying empty; the build source
 in use is marked.
 
-## Upgrades
+## Assisted Trade
 
-On the *Upgrades* page, set a budget per item (Divine or Exalted), how much damage vs. defence counts, and the slots
-to search. One click on **Find upgrades** then, per slot:
+On the *Upgrades* page, enter the league name, budget per item (Divine or Exalted), damage/defence weighting and slots. **Prepare Trade searches** uses the bundled PoB data to build weighted search criteria. Open the links yourself in the official Trade website. For boots, the search preserves your current movement speed. **At least what you wear** adds minimum rolls based on your current gear.
 
-1. Path of Building weighs every mod that can roll on the slot by what it adds to your build (its own trade
-   search generator).
-2. Those weights become a short list of stats that matter: variants of the same stat are merged into the trade
-   site's totals (single, hybrid and all-resistance mods → "total Cold Resistance"; life, mana, attributes), defence
-   mods count only in the variant that works on your base (and the search stays on bases with the same defences),
-   and stats worth less than 30 % of the best one are left out. The page shows what was searched for.
-3. The trade site is searched **anonymously** – no login, no POESESSID, never PoB's OAuth token. A weighted search
-   is too complex without login, so this is a "count" search (at least 4 of the stats with a good roll, one less
-   and 70 % of the roll if that finds too little), priced up to the budget. Boots keep at least your current
-   movement speed.
-4. 30 listings (the cheapest ones plus a spread up to the budget) are calculated one by one in your build, exactly
-   like the item check.
-5. The page lists the best per slot with price, DPS, effective HP and overall gain. Items that newly drop a
-   resistance below the cap, miss an attribute requirement, overdraw spirit or lose movement speed are never shown
-   as upgrades.
+In MCP, call `search_upgrades` with `slots`, `league`, `budget` and `currency` to get search criteria. Copy the full text of each candidate from Trade, then call again with `candidates`. Each candidate needs `slot`, `item_text`, `price`, `currency` and `price_source` (`observed_listing` for a price you saw, or `estimate`). An observed price is supplied by the user and may change. The tool reports its provenance and does not independently verify availability or price.
 
-**At least what you wear** (switch) sets each searched stat's minimum to the value on your worn item, so only items
-that beat yours stat by stat are found.
+PoB compares each item with the equipment in the same slot. Rank with `rank_by` using `weighted`, `dps`, `ehp`, `maximum_hit` (the weakest of the five damage-type max hits), `movement_speed` or `cost_effectiveness` (weighted percentage gain per budget currency). For a candidate priced in another currency, budget fit and cost-effectiveness are unavailable. The comparison reports existing and newly introduced attribute and resistance shortfalls.
 
-Damage means your main skill's DPS. If the main skill selected in Path of Building does no damage (e.g. an aura
-group), the skill with the highest DPS is used instead – for the item check too – and the page says so.
+Set `budget_scope` to `total` to compare combinations under one shared budget. PoB equips the whole combination in a disposable process and calculates its joint effect. Each slot can keep its current item or use one submitted candidate. Use the same optional `listing_id` for one listing submitted as a candidate for more than one slot. The optimizer excludes other currencies and rejects batches with more than 64 affordable combinations. Reduce the candidate list or budget to fit the limit.
 
-Buying stays with you: click a listing to open the trade site with that listing on top (each slot also links its
-whole search). **Weighted search** opens Path of Building's own weighted search for the slot in your browser – every
-mod weighted for your build, only items scoring higher than the worn one, within the budget, best first. It is too
-complex for anonymous requests, but the trade site runs it when you are signed in there; the app sends nothing. Listings above the budget are left out even if the trade site lets them through – it converts
-prices with its own exchange rate. The search waits for the trade site's rate
-limits and stops (keeping what it found) if a limit would be exceeded. Prices are converted with poe.ninja's
-exchange rates.
+Companion prepares criteria and evaluates copied items locally. The player searches, contacts the seller and buys through the official interfaces. Automatic Trade requests are disconnected from the desktop and MCP workflow.
 
 ## AI connection (MCP, optional)
 
@@ -120,7 +97,7 @@ build in use; a running app takes such changes over right away.
 | `price_item` | poe.ninja price of an exchange item or unique, with the trade pair check |
 | `equip_item` | Equips an item in the app's copy of the build (like "Equip in my build") |
 | `list_builds` / `use_build` | Builds saved in PoB 2, and switching the app to another one |
-| `search_upgrades` | The upgrade search for up to 3 slots: best listings with price, DPS/EHP change and link |
+| `search_upgrades` | Prepare search criteria or rank manually supplied candidates for up to 3 slots |
 
 The build is the one loaded in the app – the watched PoB file is read fresh on every call, so a save in PoB is seen
 right away.
@@ -221,7 +198,7 @@ npx electron scripts/run-hidden.cjs scripts/ui-check.cjs <output folder>     # c
 npx electron scripts/run-hidden.cjs scripts/check-ui.cjs <output folder>     # item check and overlay
 npx electron scripts/run-hidden.cjs scripts/target-ui.cjs <output folder>    # target build and fit checklist
 npx electron scripts/run-hidden.cjs scripts/file-ui.cjs <output folder>      # PoB file source (own test folder)
-npx electron scripts/run-hidden.cjs scripts/upgrades-ui.cjs <output folder>  # upgrades page (offline; UP_LIVE=1 searches the trade site)
+npx electron scripts/run-hidden.cjs scripts/upgrades-ui.cjs <output folder>  # assisted Trade search preparation (offline)
 ```
 
 `npm run dist` builds the installer and the portable exe into `release/` (Path of Building is bundled from the
@@ -241,7 +218,7 @@ src/engine/bridge.lua        Lua side: boots PoB headless; commands "load", "ove
                              "upgradeQuery" (PoB's mod weights for a slot), "evaluate" (many items in one slot)
 src/main/                    Electron main process: window, storage, engine client, poe.ninja refresh, PoB build
                              files (pobfile.ts: find, list, read, watch), hotkey, overlay window
-src/main/upgradesearch.ts    Upgrade search flow (PoB weights → trade search → fetch → PoB → ranking)
+src/main/assistedtrade.ts   Offline search criteria and PoB evaluation/ranking of supplied candidates
 src/shared/                  Build code decoding, poe.ninja lookup, verdict and warnings, target build and fit
                              (targets.ts), trade listing → PoB item text (tradeitem.ts), upgrade search query and
                              ranking (upgrades.ts), types

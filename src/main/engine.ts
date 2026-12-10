@@ -11,6 +11,10 @@ export class Engine {
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private readyPromise: Promise<void> | null = null;
   private stderrTail: string[] = [];
+  private queue = Promise.resolve();
+  private committed: { cmd: string; args: Record<string, unknown> }[] = [];
+  private needsRestore = false;
+  private isolated: Engine | null = null;
 
   constructor(
     private readonly script: string,
@@ -31,6 +35,11 @@ export class Engine {
       });
       this.child = child;
       let ready = false;
+      const startupTimer = setTimeout(() => {
+        const error = new Error('The calculation engine did not start in time.');
+        this.invalidate(child, error);
+        reject(error);
+      }, 120_000);
 
       child.stderr.setEncoding('utf8');
       child.stderr.on('data', (d: string) => {
@@ -40,6 +49,7 @@ export class Engine {
 
       const lines = createInterface({ input: child.stdout });
       lines.on('line', (line) => {
+        if (this.child !== child) return;
         let msg: { ready?: boolean; fatal?: string; startupMs?: number; id?: number; result?: unknown; ms?: number };
         try {
           msg = JSON.parse(line);
@@ -48,12 +58,15 @@ export class Engine {
           return;
         }
         if (!ready) {
+          clearTimeout(startupTimer);
           if (msg.ready) {
             ready = true;
             this.log(`engine: ready in ${msg.startupMs} ms`);
             resolve();
           } else {
-            reject(new Error(msg.fatal ?? 'The calculation engine did not start.'));
+            const error = new Error(msg.fatal ?? 'The calculation engine did not start.');
+            this.invalidate(child, error);
+            reject(error);
           }
           return;
         }
@@ -61,51 +74,126 @@ export class Engine {
         if (!p) return;
         this.pending.delete(msg.id!);
         clearTimeout(p.timer);
-        const result = msg.result as { error?: string } | undefined;
+        const result = msg.result as { error?: string; engineInvalid?: boolean } | undefined;
         if (result && typeof result === 'object' && !Array.isArray(result) && typeof result.error === 'string') {
-          p.reject(new Error(result.error));
+          const error = new Error(result.error);
+          if (result.engineInvalid) this.invalidate(child, error);
+          p.reject(error);
         } else {
           p.resolve({ result, ms: msg.ms });
         }
       });
 
       child.on('error', (err) => {
+        clearTimeout(startupTimer);
         this.log(`engine: spawn error ${err.message}`);
         if (!ready) reject(err);
+        this.invalidate(child, err);
       });
-      child.on('exit', (code) => {
+      child.on('close', (code) => {
+        clearTimeout(startupTimer);
         this.log(`engine: exited with ${code}\n${this.stderrTail.join('').slice(-2000)}`);
         const err = new Error('The calculation engine stopped unexpectedly.');
         if (!ready) reject(err);
-        for (const p of this.pending.values()) {
-          clearTimeout(p.timer);
-          p.reject(err);
-        }
-        this.pending.clear();
-        this.child = null;
-        this.readyPromise = null; // the next call starts a fresh engine
+        this.invalidate(child, err);
       });
     });
     return this.readyPromise;
   }
 
-  async request<T>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 60_000): Promise<{ result: T; ms: number }> {
-    await this.start();
-    const child = this.child;
-    if (!child) throw new Error('The calculation engine is not running.');
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`The calculation engine did not answer "${cmd}" in time.`));
-      }, timeoutMs);
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-      child.stdin.write(JSON.stringify({ ...args, id, cmd }) + '\n');
+  private invalidate(child: ChildProcessWithoutNullStreams, error: Error) {
+    if (this.child !== child) return;
+    this.child = null;
+    this.readyPromise = null;
+    this.needsRestore = this.committed.length > 0;
+    child.kill();
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  request<T>(cmd: string, args: Record<string, unknown> = {}, timeoutMs = 60_000, signal?: AbortSignal): Promise<{ result: T; ms: number }> {
+    const snapshot = structuredClone(args);
+    return this.enqueue(async () => {
+      signal?.throwIfAborted();
+      if (this.needsRestore && cmd !== 'load') {
+        for (const entry of this.committed) await this.send(entry.cmd, entry.args, 120_000, signal);
+        this.needsRestore = false;
+      }
+      let response: { result: T; ms: number };
+      try {
+        response = await this.send<T>(cmd, snapshot, timeoutMs, signal);
+      } catch (error) {
+        if (this.child && (cmd === 'load' || cmd === 'equip')) {
+          this.invalidate(this.child, error instanceof Error ? error : new Error(String(error)));
+        }
+        throw error;
+      }
+      if (cmd === 'load') {
+        this.committed = [{ cmd, args: snapshot }];
+        this.needsRestore = false;
+      }
+      if (cmd === 'equip') this.committed.push({ cmd, args: snapshot });
+      return response;
     });
   }
 
+  /** Run multi-slot equips in a disposable PoB process, starting from the committed build. */
+  evaluateSets<T>(sets: unknown[], timeoutMs = 120_000, signal?: AbortSignal): Promise<{ result: T; ms: number }> {
+    const snapshot = structuredClone(sets);
+    return this.enqueue(async () => {
+      signal?.throwIfAborted();
+      const [load, ...equips] = this.committed;
+      if (!load || load.cmd !== 'load') throw new Error('Load a build before evaluating equipment sets.');
+      const worker = new Engine(this.script, this.pobDir, this.log);
+      this.isolated = worker;
+      try {
+        return await worker.send<T>('evaluateSets', { sets: snapshot, load: load.args, equips: equips.map((entry) => entry.args) }, timeoutMs, signal);
+      } finally {
+        worker.stop();
+        this.isolated = null;
+      }
+    });
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.queue.then(operation);
+    this.queue = task.then(() => undefined, () => undefined);
+    return task;
+  }
+
+  private async send<T>(cmd: string, args: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<{ result: T; ms: number }> {
+    const starting = this.start();
+    const startingChild = this.child;
+    const cancelStart = () => {
+      if (startingChild) this.invalidate(startingChild, new Error('Calculation cancelled.'));
+    };
+    signal?.addEventListener('abort', cancelStart, { once: true });
+    try {
+      await starting;
+    } finally {
+      signal?.removeEventListener('abort', cancelStart);
+    }
+    signal?.throwIfAborted();
+    const child = this.child;
+    if (!child) throw new Error('The calculation engine is not running.');
+    const id = this.nextId++;
+    const abort = () => this.invalidate(child, new Error('Calculation cancelled.'));
+    const response = new Promise<{ result: T; ms: number }>((resolve, reject) => {
+      const timer = setTimeout(() => this.invalidate(child, new Error(`The calculation engine did not answer "${cmd}" in time.`)), timeoutMs);
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
+      signal?.addEventListener('abort', abort, { once: true });
+      child.stdin.write(JSON.stringify({ ...args, id, cmd }) + '\n', (error) => {
+        if (error) this.invalidate(child, error);
+      });
+    });
+    return response.finally(() => signal?.removeEventListener('abort', abort));
+  }
+
   stop() {
-    this.child?.stdin.end();
-    this.child = null;
+    this.isolated?.stop();
+    if (this.child) this.invalidate(this.child, new Error('Calculation engine stopped.'));
   }
 }

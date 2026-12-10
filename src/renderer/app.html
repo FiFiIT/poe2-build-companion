@@ -246,8 +246,7 @@
             <span class="step-no">4</span>
             <div>
               <h3>Find upgrades for your budget</h3>
-              <p>Under <button class="link-btn" data-goto="upgrades">Upgrades</button> set a budget per item, how much damage vs. defence counts, and the slots – then <b>Find upgrades</b>. The trade site is searched anonymously and every listing is calculated in your build. Click a listing to open it on the trade site; <b>buying stays with you</b>.</p>
-              <p>The trade site allows only a few searches per minute – after a big run, wait a few minutes before the next.</p>
+              <p>Under <button class="link-btn" data-goto="upgrades">Upgrades</button>, choose your league, budget, weighting and slots. Open the prepared search in your browser. Copy candidate items and their prices into <code>search_upgrades</code> via MCP to compare them in PoB.</p>
             </div>
           </li>
           <li class="step">
@@ -269,7 +268,7 @@
         <ul class="tips">
           <li>All numbers are <b>Path of Building calculations</b>, not measurements in game – conditional effects can differ.</li>
           <li>Play PoE2 in <b>windowed</b> or <b>windowed fullscreen</b> mode, otherwise the overlay ends up behind the game.</li>
-          <li>No login, no game memory read, nothing injected; the trade site is only searched when you click.</li>
+          <li>Trade searches run in your browser. Companion prepares the criteria locally.</li>
         </ul>
       </section>
 
@@ -320,7 +319,7 @@
             <dt>price_item</dt><dd>poe.ninja price of currency, runes, omens or a unique, with the check of all trade pairs.</dd>
             <dt>equip_item</dt><dd>Equips an item in this app's copy of your build, to try several upgrades one after another. "Reset" undoes it.</dd>
             <dt>list_builds / use_build</dt><dd>Your builds saved in Path of Building 2, and switching to another one (e.g. a bossing setup).</dd>
-            <dt>search_upgrades</dt><dd>The upgrade search: trade listings within a budget, calculated in your build, with links. Up to 3 slots per question.</dd>
+            <dt>search_upgrades</dt><dd>Prepare Trade criteria or compare manually copied items and their prices in PoB. Up to 3 slots per call.</dd>
           </dl>
           <p class="section-hint">Try: "Which of my items should I upgrade first?", "Is this ring better than mine?" with the item text, or "Use this guide as my target and tell me what I'm missing" with a pobb.in link.</p>
         </div>
@@ -374,9 +373,13 @@
         </div>
       </section>
       <!-- UPGRADES -->
-      <section class="page" data-page="upgrades" data-title="Upgrades" data-sub="Items on the trade site that beat your gear, within a budget per item">
+      <section class="page" data-page="upgrades" data-title="Upgrades" data-sub="Prepare weighted Trade searches for your build">
         <div class="card up-search">
           <div class="up-controls">
+            <div class="up-field">
+              <label class="up-label" for="up-league">Trade league</label>
+              <input id="up-league" type="text" maxlength="100" />
+            </div>
             <div class="up-field">
               <span class="up-label">Budget per item</span>
               <span class="up-budget">
@@ -411,7 +414,7 @@
           <div class="up-bar">
             <button class="btn primary up-go" id="up-start">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
-              <span>Find upgrades</span>
+              <span>Prepare Trade searches</span>
             </button>
             <button class="btn ghost" id="up-cancel" hidden>Cancel</button>
             <div class="up-status">
@@ -426,9 +429,7 @@
         <div id="up-results" class="up-results"></div>
 
         <p class="section-hint up-hint">
-          Path of Building picks the mods worth most to your build, the trade site is searched anonymously (no login) and
-          every listing found is calculated in your build – only when you click. Click a listing to open it on the trade
-          site; buying stays with you.
+          Path of Building picks the mods worth most to your build. Use the weighted search links to find candidates in your browser.
         </p>
       </section>
     </main>

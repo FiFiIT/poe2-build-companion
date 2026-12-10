@@ -105,7 +105,7 @@ function weightedButton(slot: string): HTMLElement | null {
     }
     b.disabled = true;
     b.textContent = 'Opening…';
-    const res = await api.weightedSearch(slot, { dpsWeight: form.dpsWeight as number, instantOnly: form.instantOnly as boolean, budget: form.budget as number, currency: form.currency as string });
+    const res = await api.weightedSearch(slot, { league: form.league as string, dpsWeight: form.dpsWeight as number, instantOnly: form.instantOnly as boolean, budget: form.budget as number, currency: form.currency as string });
     b.disabled = false;
     b.textContent = res.ok ? 'Opened in your browser ✓' : `Find better ${slotName(slot).toLowerCase()} on the trade site ↗`;
     if (!res.ok) b.title = res.error ?? 'Could not open the search';
@@ -158,6 +158,7 @@ function render(c: OverlayContent): HTMLElement {
     el('div', 'head', el('div', 'title', el('div', `n ${rarity}`, hasTitle ? c.item.title! : c.item.base), hasTitle && el('div', 'b', c.item.base)), closeButton()),
   );
   const body = el('div', '');
+  if (c.qualityNote) body.append(el('div', 'b', c.qualityNote));
   c.verdicts.forEach((v, i) => body.append(slotBlock(v, c, i === 0)));
   card.append(body);
   const open = el('a', '', 'Open character');

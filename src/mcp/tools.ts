@@ -79,7 +79,8 @@ export function comparisonSummary(c: Comparison) {
   const pct = (before: number | undefined, after: number | undefined) =>
     before && after !== undefined && Number.isFinite(before) && before !== 0 ? Math.round(((after - before) / Math.abs(before)) * 1000) / 10 : null;
   return {
-    item: { name: c.item.title ?? c.item.name, base: c.item.base, rarity: c.item.rarity, mods: c.item.mods.map((m) => m.text) },
+    item: { name: c.item.title ?? c.item.name, base: c.item.base, rarity: c.item.rarity, quality: c.item.quality ?? null, mods: c.item.mods.map((m) => m.text) },
+    ...(c.qualityNote ? { qualityNote: c.qualityNote } : {}),
     slots: c.slots.map((s) => ({
       slot: s.slot,
       replaces: s.replaces,

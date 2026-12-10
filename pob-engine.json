@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git",
+  "version": "0.23.1",
+  "commit": "601768bd105869618c3d6581b883e5d7aeec91b2",
+  "lua51Sha256": "b11ad41b03d7aabe379fc38c1a490cfc53d7ab7d4d99c5bfadbbb27c09883e29"
+}
