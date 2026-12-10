@@ -51,6 +51,6 @@ Punkty wejścia w kodzie to `Classes/PassiveSpec.lua`, `Classes/PassiveTree.lua`
 
 ## Bezpośrednie MCP w Codex
 
-`codex mcp get poe2-build-companion` potwierdził wpis globalny w konfiguracji bieżącego użytkownika. Wpis uruchamia `node.exe dist/mcp.js` przez stdio i przekazuje `COMPANION_USER_DATA` wskazujące na `dist/mcp-validation-profile`. Profil zawiera wyłącznie Deadeye. Ta aktywna sesja nie udostępnia zarejestrowanych narzędzi Companion.
+Serwer MCP został zweryfikowany przez bezpośrednie wywołania `get_character` i `get_stats`. W trybie developerskim klient uruchamia `node.exe dist/mcp.js` przez stdio. Zmienna `COMPANION_USER_DATA` może wskazywać odizolowany katalog, np. `<prywatny-katalog>/mcp-test-profile`.
 
-W IDE wybierz **Restart extension** w ustawieniach MCP i otwórz sesję Codexa w tym projekcie. Poproś o bezpośrednie wywołanie `get_character` i `get_stats` z serwera `poe2-build-companion`. Sprawdzenie zaliczymy po zobaczeniu faktycznego MCP tool call w sesji i odpowiedzi z Deadeye/Twister. `dist` zawiera zarówno wygenerowane entry pointy, jak i profil testowy, więc usunięcie folderu wymaga przygotowania obu przed ponownym testem.
+Po zmianie punktu wejścia uruchom ponownie klienta lub serwer MCP. Do smoke testu użyj fixture Deadeye/Twister i porównaj odczyty z baseline tej samej wersji PoB. Katalog profilu przechowuj osobno od artefaktów aplikacji.

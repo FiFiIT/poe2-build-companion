@@ -203,7 +203,7 @@ export async function validate(phase) {
   for (const command of ['npm.cmd test', 'npm.cmd run typecheck', 'npm.cmd run build']) {
     execSync(command, { cwd: root, stdio: 'inherit' });
   }
-  const output = join(root, 'dist', 'pob-update-validation');
+  const output = join(root, 'local-validation', 'pob-update');
   mkdirSync(output, { recursive: true });
   const folder = mkdtempSync(join(output, phase + '-'));
   const xml = exportFixture(folder);

@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "engine-check": "node build.mjs && node scripts/engine-check.mjs",
-    "dist": "node build.mjs && electron-builder --win --x64 --publish never"
+    "dist": "node build.mjs && electron-builder --win --x64 --publish never",
+    "check:package": "node scripts/check-package.cjs"
   },
   "devDependencies": {
     "@poe2/core": "file:../core",
@@ -43,34 +44,26 @@
       "buildResources": "build"
     },
     "files": [
-      "dist/**/*",
-      "!dist/**/*.map",
-      "package.json"
+      "package.json",
+      "dist/main.js",
+      "dist/preload.js",
+      "dist/engine.js",
+      "dist/mcp.js",
+      "dist/app.js",
+      "dist/overlay.js",
+      "dist/bridge.lua",
+      "dist/app.html",
+      "dist/overlay.html",
+      "dist/base.css",
+      "dist/app.css",
+      "dist/overlay.css"
     ],
     "asarUnpack": [
       "node_modules/koffi/**",
       "dist/bridge.lua"
     ],
-    "extraResources": [
-      {
-        "from": "vendor/PathOfBuilding-PoE2",
-        "to": "pob",
-        "filter": [
-          "src/**/*",
-          "runtime/**/*",
-          "LICENSE.md",
-          "!src/TreeData/**/*.png",
-          "!src/TreeData/**/*.jpg",
-          "!src/TreeData/**/*.zst",
-          "!**/.git*",
-          "!**/*.md"
-        ]
-      },
-      {
-        "from": "vendor/PathOfBuilding-PoE2/LICENSE.md",
-        "to": "pob/LICENSE.md"
-      }
-    ],
+    "beforePack": "./scripts/package-pob.cjs",
+    "afterPack": "./scripts/check-package.cjs",
     "win": {
       "target": [
         {

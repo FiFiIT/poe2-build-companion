@@ -1,0 +1,396 @@
+[1mdiff --git a/.github/workflows/release.yml b/.github/workflows/release.yml[m
+[1mindex cfed01f..c6e195b 100644[m
+[1m--- a/.github/workflows/release.yml[m
+[1m+++ b/.github/workflows/release.yml[m
+[36m@@ -69,6 +69,10 @@[m [mjobs:[m
+         working-directory: build-check[m
+         run: npm run dist[m
+ [m
+[32m+[m[32m      - name: Verify packaged application contents[m
+[32m+[m[32m        working-directory: build-check[m
+[32m+[m[32m        run: npm run check:package[m
+[32m+[m
+       - name: Create draft release[m
+         working-directory: build-check[m
+         shell: bash[m
+[1mdiff --git a/.gitignore b/.gitignore[m
+[1mindex 4bff253..0b0c198 100644[m
+[1m--- a/.gitignore[m
+[1m+++ b/.gitignore[m
+[36m@@ -1,3 +1,4 @@[m
+ node_modules/[m
+ dist/[m
+ release/[m
+[32m+[m[32mlocal-validation/[m
+[1mdiff --git a/ROADMAP.md b/ROADMAP.md[m
+[1mindex 7ded969..7f9b6a2 100644[m
+[1m--- a/ROADMAP.md[m
+[1m+++ b/ROADMAP.md[m
+[36m@@ -31,7 +31,7 @@[m [mPreferowany league starter w Path of Exile 2 1.0 to **Warrior / Warbringer / Sho[m
+ - [x] Zlokalizowano źródło rozbieżności quality. W tej rewizji parser PoB może najpierw ustawić brakujące quality na 0, a kolejne `NormaliseQuality()` w bridge może podbić quality kwalifikującego się itemu do domyślnej wartości PoB (standardowo 20%).[m
+ [m
+ - [x] Pięć wariantów w kopii desktopowego PoB `601768bd` spełnia tolerancję 0,1% dla Combined DPS i Effective Hit Pool. Maksymalna różnica względem zapisanych wartości headless wyniosła mniej niż 0,00001%. Liczniki weapon sets: 24/24 w baseline oraz wariantach Boots, Weapon i Support, 24/22 po zmianie Passive. [Procedura i baseline](docs/mvp-pob-validation.md)[m
+[31m-- [x] Zlokalizowano 14 wiszących połączeń w danych drzewa `0_5`: jedno z RANGER, cztery z TEMPLAR, trzy z SIX, trzy z DUELIST i trzy z MARAUDER. Docelowych ID nie ma w grafie i silnik pomija te połączenia przed zapisaniem sąsiedztwa. Jedyna krawędź wychodząca z przydzielonego węzła proemce to RANGER 50459 → 24665. Desktop i headless mają identyczne dane drzewa i kod obsługi. Usunięcie tych 14 odwołań w izolowanym teście wyciszyło komunikaty i pozostawiło identyczny pełny wynik `load` obu weapon sets, w tym 126 alokacji, sprzęt i staty. Kopię danych po teście przywrócono.[m
+[32m+[m[32m- [x] Zlokalizowano 14 wiszących połączeń w danych drzewa `0_5`: jedno z RANGER, cztery z TEMPLAR, trzy z SIX, trzy z DUELIST i trzy z MARAUDER. Docelowych ID nie ma w grafie. Desktop i headless mają identyczne dane drzewa i kod obsługi. Usunięcie tych odwołań w izolowanym teście wyciszyło komunikaty i pozostawiło identyczny pełny wynik `load` obu weapon sets, w tym alokacje, sprzęt i statystyki. Kopię danych po teście przywrócono.[m
+ - [x] Zachować quality z wejścia. Usunięto dodatkową normalizację w bridge. Testy headless potwierdzają brak pola, jawne 0%, 7%, 20% oraz zachowanie quality i corruption. Brak podanej jakości jest oznaczany, gdy PoB przyjmuje wartość domyślną. Wynik rozbieżny z jawną jakością powoduje błąd. Wartości w raporcie walidacji opisują wcześniejszą normalizację.[m
+ - [x] Zabezpieczyć stan symulacji. Silnik wykonuje jedno żądanie naraz. MCP kolejkuje również wybór buildu z kalkulacją i odbiera anulowanie po ID. Po timeout, anulowaniu trwającej kalkulacji lub błędzie rollbacku proces PoB jest zastępowany, a przed kolejną kalkulacją odtwarzany jest ostatni poprawny import i jawne podmiany wyposażenia.[m
+ - [x] Potwierdzić pełny odczyt `overview` po wstrzykniętym wyjątku w kalkulacji, błędzie rollbacku, anulowaniu w kolejce lub podczas obliczeń, timeout i konkurujących symulacjach. Testy headless sprawdzają też zachowanie ostatniej jawnej podmiany po restarcie i zgodność pojedynczego `compare` z oceną paczki.[m
+[36m@@ -98,19 +98,13 @@[m [mCampaign Assistant pozostaje poza bieżącym MVP. Priorytetem jest walidacja PoB[m
+ [m
+ ## Przejście na build docelowy[m
+ [m
+[31m-### Walidacja rzeczywistej postaci — proemce[m
+[31m-[m
+[31m-- [x] Odnaleziono zapis `proemce - AI Test.xml` w folderze PoB pod OneDrive. Kopia w izolowanym profilu ma identyczny SHA-256. Fixture Deadeye 100 pozostaje źródłem regresji.[m
+[31m-- [x] Odizolowany MCP na kopii lokalnego desktopowego PoB 0.24.0 odczytał Ranger/Deadeye 96, Tornado Shot, weapon set 1. Moduł `CalcDefence.lua` i `lua51.dll` zgodne bajtowo z instalacją desktopową. Surowe wyniki headless: 22 017,1567 Combined DPS, 21 728,4270 Hit DPS, 11 883,8453 EHP i 21,48% crit chance. Po użyciu formatu desktopowego crit multiplier wyświetla się jako 402%, a MCP zaokrągla mnożnik do 4,03×. Pozostałe wartości zgadzają się z podanym baseline. Wersja repozytoryjna 0.23.1 odczytała ten build i zwróciła identyczny zaokrąglony wynik `get_stats`; moduły obu wersji różnią się, więc jest to potwierdzenie zgodności dla tej próbki.[m
+[31m-- [x] Potwierdzono ponowny odczyt po zapisie na kopii: ten sam proces MCP wykrył XML zapisany przez PoB z testowym poziomem 95, a po przywróceniu kopii zwrócił identyczne dane jak na poziomie 96. Profil: `dist/mcp-proemce-profile/companion.json`. Oryginał pod OneDrive pozostał źródłem tylko do odczytu.[m
+[31m-- [x] Audyt headless załadował wszystkie 126 zapisanych ID z drzewa `0_5` i 23 przypisania itemów (17 wyposażenia i 6 jeweli). PoB raportuje 117 punktów pasywnych, 6 ascendancy i 0 weapon-set points. Ponownie wystąpiło 14 komunikatów `missing node` podczas budowy połączeń; żadne zapisane ID alokacji nie zniknęło. Wpływ na pełny graf nadal otwarty. MCP pokazuje podsumowanie pasywów; porównanie ID pochodzi z lokalnej diagnostyki PoB.[m
+[31m-- [x] Zidentyfikowano ostrzeżenia PoB: −35 wolnego Spirit, przekroczone limity Idol of Sirrius oraz Farrul’s Rune of the Chase. W kopii widnieją po trzy takie augmenty odpowiednio w rękawicach i butach przy limicie 1 w danych PoB. Należy potwierdzić stan faktycznego wyposażenia przed użyciem tych wartości do decyzji zakupowych. Ustawienie przeciwnika w obliczeniach: Pinnacle.[m
+[31m-- [x] Zweryfikowano symulacje MCP na kopii. Oddzielny wariant z weapon set 2 dał 93 187 Combined DPS Tornado Shot i 11 722 EHP wobec 22 017 DPS i 11 884 EHP w set 1. `what_if` z +30 pp. Chaos Resistance i +2 pp. Cold Resistance podniósł EHP do 13 101 przy niezmienionym DPS. Test podmiany Ring 2 potwierdził podwojenie zmiany przez Kalandra’s Touch i wykrył spadek Lightning Resistance przy zbyt dużej zamianie suffixu.[m
+[31m-- [x] Uruchomiono natywną kopię desktopowego PoB 0.24.0 z oboma zapisami proemce. Set 1: 22 017,156661 Combined DPS / 11 883,845278 EHP. Set 2: 93 186,665757 / 11 721,783548. Wyniki odpowiadają headless/MCP. W kopii desktopowej 0.23.1 set 1 dał 20 742,870309 DPS, więc do porównań zakupowych proemce używamy 0.24.0.[m
+[31m-- [x] Sesja Assisted Trade przygotowana dla Standard, weapon set 2 i 20 Divine łącznie. MCP generuje kryteria dla aktywnego łuku i odrzuca slot łuku nieaktywnego zestawu. W próbie kontrolnej z dwiema słabszymi podmianami ranking wskazał „zachowaj wyposażenie” przy koszcie 0 Divine i przywróconym baseline. Pomiar lokalny: 14 ms na dwie podmiany indywidualne i 2,17–2,31 s na trzy kombinacje ze startem osobnego procesu PoB. Jedno wywołanie wspólnego budżetu obejmuje też pojedyncze podmiany. Regresje: 114/114, typecheck i build poprawne.[m
+[31m-- [x] Powtórzono tę samą paczkę na weapon set 1. Próbna podmiana Ring 2 zmieniła Combined DPS o −39,74% na set 1 i −30,39% na set 2. Kolejność słabszych kombinacji różniła się między zestawami, a w obu na pierwszym miejscu pozostał bieżący sprzęt. W set 1 nieaktywny `Weapon 1 Swap` został odrzucony. Czasy: 11 ms dla dwóch pojedynczych podmian, 1,99–2,03 s dla trzech kombinacji.[m
+[31m-- [x] Ocenić rzeczywiste oferty Ring 2 w sesji Standard. MCP policzył 40 ręcznie dostarczonych ofert po 1 Divine w weapon set 2, bez błędów wejścia. W trybie łącznego budżetu 20 Divine ponownie porównano 16 kandydatów z pozostawieniem obecnego sprzętu. Wygrało zachowanie Kraken Band za 0 Divine. Ponowny odczyt potwierdził identyczny baseline.[m
+[31m-- [x] Zweryfikować Assisted Trade z rzeczywistymi ofertami na dwa sloty. Na proemce w weapon set 2 MCP policzył wszystkie 20 zbroi osobno oraz 48 wariantów z shortlisty (36 par zbroja + Ring 2 i 12 pojedynczych podmian), przy łącznym budżecie 20 Divine. Wygrało zachowanie Golem Shelter i Kraken Band za 0 Divine. Brak błędów kalkulacji, a odczyt buildu po symulacjach pozostał identyczny. Ceny pochodzą z przeklejonych ofert.[m
+[32m+[m[32m### Walidacja odizolowanego profilu użytkownika[m
+[32m+[m
+[32m+[m[32m- [x] MCP odczytał kopię XML zweryfikowaną przez SHA-256. Ten sam proces wykrył ponowny zapis kopii, a po przywróceniu oryginalnych bajtów zwrócił identyczny odczyt. Publiczny fixture Deadeye 100 pozostaje źródłem regresji.[m
+[32m+[m[32m- [x] Native desktop i headless w PoB 0.24.0 zgadzały się dla obu weapon sets. Różnicę w prezentacji mnożnika crit odtworzono przez formatowanie pulpitu. Pomocnicza próba desktop 0.23.1 wykazała, że porównania między wersjami wymagają osobnego baseline.[m
+[32m+[m[32m- [x] Potwierdzono komplet alokacji i przypisań itemów. Zdiagnozowano znane ostrzeżenia drzewa, niedobór Spirit i przekroczenie limitów augmentów.[m
+[32m+[m[32m- [x] Sprawdzono rzeczywiste podmiany i kryteria Assisted Trade dla obu weapon sets. Nieaktywny slot broni jest odrzucany. Dwie indywidualne kalkulacje trwały 11–14 ms, a trzy przypadki zestawów około 2–2,3 s ze startem procesu PoB.[m
+[32m+[m[32m- [x] MCP przeliczył 40 ręcznie dostarczonych pierścieni, 20 zbroi oraz 48 przypadków na skróconej liście, w tym 36 par. Ranking poprawnie wskazał zachowanie aktualnego sprzętu za 0 Divine. Ponowny odczyt potwierdził identyczny baseline.[m
+ [m
+ - [ ] Po starcie ligi potwierdzić wybór startera i zweryfikować jego obsługę w PoB 2 dla Path of Exile 2 1.0. Preferowany wariant do sprawdzenia to Warrior / Warbringer / Shockwave Totems.[m
+ - [ ] Optymalizować wybrany build pod mapping, generowanie currency i progres na zainwestowany Divine Orb.[m
+[1mdiff --git a/docs/POB_UPDATE_GUIDE.md b/docs/POB_UPDATE_GUIDE.md[m
+[1mindex 5d93a72..af78a54 100644[m
+[1m--- a/docs/POB_UPDATE_GUIDE.md[m
+[1m+++ b/docs/POB_UPDATE_GUIDE.md[m
+[36m@@ -9,11 +9,11 @@[m
+ | `vendor/PathOfBuilding-PoE2` | 0.23.1 | Dokładny HEAD `601768bd105869618c3d6581b883e5d7aeec91b2`, taki sam jak gitlink. Oficjalny tag `v0.23.1` wskazuje inny commit, `7d6f530`. |[m
+ | `dist/pob-validation/desktop-601768bd` | 0.23.1 | Lokalna kopia desktopowa utworzona z `601768bd105869618c3d6581b883e5d7aeec91b2`. Sprawdzone biblioteka LuaJIT, `CalcDefence.lua` i drzewo `0_5` są zgodne z podmodułem. |[m
+ | Zainstalowany desktop PoB | 0.24.0 win32 | Manifest wskazuje 0.24.0. Oficjalny tag odpowiada `473b801a0c64ab8d735f92077334e49134c4c8c5`. Instalacja nie zawiera Git HEAD. Powiązanie z SHA to pochodzenie wydania, a nie odczyt commita instalacji. |[m
+[31m-| `dist/pob-validation/desktop-proemce-024` i silnik w `dist/mcp-proemce-profile/runner/vendor/` | 0.24.0 | Kopie zainstalowanego wydania o tym samym pochodzeniu. Mają identyczną LuaJIT, `CalcDefence.lua` oraz drzewo `0_5` jak instalacja. Kopia headless dodaje wrapper z checkoutu projektu. |[m
+[32m+[m[32m| Izolowane kopie desktop i headless, np. `<prywatny-katalog>/pob-test` | 0.24.0 | Kopie zainstalowanego wydania o tym samym pochodzeniu. Mają identyczną LuaJIT, `CalcDefence.lua` oraz drzewo `0_5` jak instalacja. Kopia headless dodaje wrapper z checkoutu projektu. |[m
+ | `dist/engine.js`, `dist/mcp.js` oraz lokalny audit runner | zależna od wybranego silnika | To hosty, które ładują silnik z odpowiedniego katalogu. Zwykły build developerski wskazuje podmoduł, a audit runner wymaga `POB_DIR`. Sam plik JS nie zawiera drugiej kopii PoB. |[m
+ | Wydanie Electron | z gitlinku użytego podczas pakowania | `extraResources` kopiuje silnik do `resources/pob`. Przypisuj hash i wersję do każdego zbudowanego artefaktu. |[m
+ [m
+[31m-`CalcDefence.lua` ma SHA-256 `b9957864dda3ab6c914a213402284801a3c15fd37d5127cc1618a9955904d479` w podmodule i `6532ec326b5717727695aa056c9a7a194a0b2cd70a5b2e48a49a6a410c3c23c2` w kopiach 0.24.0. Dotychczasowy test proemce potwierdził zgodność obu zestawów na 0.24.0. Test pięciu wariantów fixture potwierdził zgodność kopii z `601768bd`. [Wyniki walidacji](../ROADMAP.md) · [Wydania PoB](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases) · [Commit wydania 0.24.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/commit/473b801a0c64ab8d735f92077334e49134c4c8c5)[m
+[32m+[m[32m`CalcDefence.lua` ma SHA-256 `b9957864dda3ab6c914a213402284801a3c15fd37d5127cc1618a9955904d479` w podmodule i `6532ec326b5717727695aa056c9a7a194a0b2cd70a5b2e48a49a6a410c3c23c2` w kopiach 0.24.0. Test odizolowanego profilu potwierdził zgodność obu zestawów na 0.24.0. Test pięciu wariantów fixture potwierdził zgodność kopii z `601768bd`. [Wyniki walidacji](../ROADMAP.md) · [Wydania PoB](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases) · [Commit wydania 0.24.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/commit/473b801a0c64ab8d735f92077334e49134c4c8c5)[m
+ [m
+ ### Integracja i ryzyka[m
+ [m
+[36m@@ -28,7 +28,7 @@[m
+ [m
+ ## Przed aktualizacją[m
+ [m
+[31m-1. Zatrzymaj zapisy w testowanych profilach na czas tworzenia kopii. W prywatnym katalogu kopii poza repo zabezpiecz oryginalne XML-e PoB, lokalne katalogi `COMPANION_USER_DATA`, ustawienia PoB, lokalną konfigurację MCP i działające paczki aplikacji. Zapisz SHA-256 ważnych XML-i i artefaktów. Kopie proemce znajdują się pod ignorowanym `dist/mcp-proemce-profile`; podczas rollbacku użyj odrębnej kopii sprzed aktualizacji. Zabezpiecz też zależność `../core` wskazywaną przez lockfile.[m
+[32m+[m[32m1. Zatrzymaj zapisy w testowanych profilach na czas tworzenia kopii. W prywatnym katalogu kopii poza repo zabezpiecz oryginalne XML-e PoB, lokalne katalogi `COMPANION_USER_DATA`, ustawienia PoB, lokalną konfigurację MCP i działające paczki aplikacji. Zapisz SHA-256 ważnych XML-i i artefaktów. Podczas rollbacku użyj odrębnej kopii sprzed aktualizacji. Zabezpiecz też zależność `../core` wskazywaną przez lockfile.[m
+ 2. Sprawdź `git status --short`, `git diff`, `git diff --cached`, `git ls-files -o --exclude-standard` oraz `git submodule status`. Kopia Git zawiera zatwierdzoną historię. Niezatwierdzone pliki i zmiany w katalogu roboczym wymagają osobnej prywatnej kopii albo zatwierdzonego snapshotu po przeglądzie. Obecny worktree ma zmiany Assisted Trade i nowe testy, dlatego tag bieżącego HEAD nie jest jeszcze snapshotem aktualnie działającego buildu.[m
+ 3. Uruchom `node scripts/pob-pre-update.mjs`. Zachowaj ścieżkę wypisanego `report.json`. Skrypt wykonuje regresje, typecheck, build, headless i prawdziwy MCP stdio w izolowanym profilu. Sprawdza import, przeładowanie kopii, obydwa weapon sets, pojedynczą podmianę, zestaw, budżet i odtworzenie baseline. Testy regresyjne sprawdzają wstrzyknięte błędy, anulowania i timeout. Uruchomienie skryptu nadpisuje standardowe **artefakty kompilacji** pod `dist`; przed nim zachowaj wydanie używane do rollbacku.[m
+ 4. Po osobnym przeglądzie uprawniony operator tworzy snapshot kodu. Dodawaj tylko konkretne sprawdzone ścieżki, przejrzyj nazwę i treść każdego staged pliku oraz gitlink. Trzymaj XML-e postaci, eksporty Trade, logi, bezwzględne ścieżki profili, konfiguracje MCP i sekrety poza Git. Zachowaj śledzone fixture regresyjne.[m
+[36m@@ -93,9 +93,15 @@[m [mGet-FileHash vendor/PathOfBuilding-PoE2/runtime/lua51.dll[m
+ ```[m
+ [m
+ 3. Uruchom `node scripts/pob-post-update.mjs --previous "<poprzedni report.json>" --desktop "<katalog kopii PoB>" --readings "<desktop.json>"`. Skrypt wymaga zgodności manifestu, DLL, kluczowych modułów i drzewa, hashy wejściowych, zestawu broni, skilla oraz tolerancji **0,1%** dla DPS/EHP (minimum tolerancji absolutnej 0,001 dla wartości bliskich zeru). Powtarzany run generuje identyczne XML-e z tego samego fixture. Smoke bez odczytów desktopowych pozostaje testem częściowym.[m
+[31m-4. W izolowanych profilach przeprowadź dodatkowe próby na proemce oraz na co najmniej jednym buildzie używającym nowej mechaniki, jeśli nowa rewizja ją obsługuje. W obu środowiskach sprawdź import, kompletność pasywów i itemów, reload po zapisie kopii, DPS/EHP, atrybuty, Spirit, wymagania i weapon sets. Sprawdź nowe skille i ascendancy na przykładach Shadow, Duelist i aktualnego startera, gdy ich dane są dostępne. Zapisz obsługiwane przypadki i te, które nadal wymagają wsparcia upstream. Sprawdź też pakiet Electron i połączenie z faktycznie zarejestrowaną kopią MCP oraz ręczny przepływ Assisted Trade.[m
+[32m+[m[32m4. W izolowanych profilach przeprowadź dodatkowe próby na kopii lokalnego buildu oraz na co najmniej jednym buildzie używającym nowej mechaniki, jeśli nowa rewizja ją obsługuje. W obu środowiskach sprawdź import, kompletność pasywów i itemów, reload po zapisie kopii, DPS/EHP, atrybuty, Spirit, wymagania i weapon sets. Sprawdź nowe skille i ascendancy na przykładach Shadow, Duelist i aktualnego startera, gdy ich dane są dostępne. Zapisz obsługiwane przypadki i te, które nadal wymagają wsparcia upstream. Sprawdź też pakiet Electron i połączenie z faktycznie zarejestrowaną kopią MCP oraz ręczny przepływ Assisted Trade.[m
+ 5. Przejrzyj Git, pliki staged i raporty. Po zaakceptowaniu wyników zatwierdź zmiany i utwórz tag release na zweryfikowanym commicie Companion. Tag wydania `v<wersja>` musi odpowiadać `package.json`; jego push uruchamia workflow tworzący draft wydania. Użyj odrębnej nazwy dla lokalnego tagu zapasowego. Zapisz SHA Companion, PoB i core, wersję gry i PoB, SHA-256 binariów oraz status testów. Utrzymuj istniejący tag i stare artefakty do rollbacku. Publikacja draftu i przełączenie MCP następują po odrębnej decyzji.[m
+ [m
+[32m+[m[32m### Kontrola prywatności paczki[m
+[32m+[m
+[32m+[m[32m- Przechowuj profile MCP i raporty Trade w prywatnym katalogu poza `dist` i `release`. Nowe raporty ze skryptów walidacyjnych trafiają do ignorowanego `local-validation/`. Istniejące profile mogą pozostać pod dotychczasowymi ścieżkami.[m
+[32m+[m[32m- Electron Builder pakuje wskazane pliki aplikacji z `dist` i zależności produkcyjne. Hook przed pakowaniem wyznacza listę zasobów PoB z plików śledzonych w czystym podmodule. Dodatkowe lokalne pliki podmodułu pozostają poza paczką.[m
+[32m+[m[32m- Po zbudowaniu uruchom `npm run check:package -- release/win-unpacked`. Kontrola sprawdza ASAR, fizyczne rozpakowane pliki, zależności, dane PoB i dodatkowe zasoby. Hook `afterPack` blokuje tworzenie artefaktów przy rozbieżności, a workflow powtarza kontrolę przed utworzeniem draftu wydania. Dla buildów w innym katalogu podaj katalog `win-unpacked` jako argument.[m
+[32m+[m
+ ## Rollback[m
+ [m
+ 1. Zatrzymaj tylko proces testowego MCP i procesy aplikacji używające wadliwego silnika. Zachowaj raporty i katalogi danych nowej wersji do porównania. Bazowe fixture i oryginalne XML-e PoB pozostają źródłem tylko do odczytu.[m
+[1mdiff --git a/docs/mvp-pob-validation.md b/docs/mvp-pob-validation.md[m
+[1mindex 5f5d248..39342b9 100644[m
+[1m--- a/docs/mvp-pob-validation.md[m
+[1m+++ b/docs/mvp-pob-validation.md[m
+[36m@@ -51,6 +51,6 @@[m [mPunkty wejścia w kodzie to `Classes/PassiveSpec.lua`, `Classes/PassiveTree.lua`[m
+ [m
+ ## Bezpośrednie MCP w Codex[m
+ [m
+[31m-`codex mcp get poe2-build-companion` potwierdził wpis globalny w konfiguracji bieżącego użytkownika. Wpis uruchamia `node.exe dist/mcp.js` przez stdio i przekazuje `COMPANION_USER_DATA` wskazujące na `dist/mcp-validation-profile`. Profil zawiera wyłącznie Deadeye. Ta aktywna sesja nie udostępnia zarejestrowanych narzędzi Companion.[m
+[32m+[m[32mSerwer MCP został zweryfikowany przez bezpośrednie wywołania `get_character` i `get_stats`. W trybie developerskim klient uruchamia `node.exe dist/mcp.js` przez stdio. Zmienna `COMPANION_USER_DATA` może wskazywać odizolowany katalog, np. `<prywatny-katalog>/mcp-test-profile`.[m
+ [m
+[31m-W IDE wybierz **Restart extension** w ustawieniach MCP i otwórz sesję Codexa w tym projekcie. Poproś o bezpośrednie wywołanie `get_character` i `get_stats` z serwera `poe2-build-companion`. Sprawdzenie zaliczymy po zobaczeniu faktycznego MCP tool call w sesji i odpowiedzi z Deadeye/Twister. `dist` zawiera zarówno wygenerowane entry pointy, jak i profil testowy, więc usunięcie folderu wymaga przygotowania obu przed ponownym testem.[m
+[32m+[m[32mPo zmianie punktu wejścia uruchom ponownie klienta lub serwer MCP. Do smoke testu użyj fixture Deadeye/Twister i porównaj odczyty z baseline tej samej wersji PoB. Katalog profilu przechowuj osobno od artefaktów aplikacji.[m
+[1mdiff --git a/package.json b/package.json[m
+[1mindex 47ca8c6..b66ddab 100644[m
+[1m--- a/package.json[m
+[1m+++ b/package.json[m
+[36m@@ -12,7 +12,8 @@[m
+     "typecheck": "tsc --noEmit",[m
+     "test": "vitest run",[m
+     "engine-check": "node build.mjs && node scripts/engine-check.mjs",[m
+[31m-    "dist": "node build.mjs && electron-builder --win --x64 --publish never"[m
+[32m+[m[32m    "dist": "node build.mjs && electron-builder --win --x64 --publish never",[m
+[32m+[m[32m    "check:package": "node scripts/check-package.cjs"[m
+   },[m
+   "devDependencies": {[m
+     "@poe2/core": "file:../core",[m
+[36m@@ -43,34 +44,26 @@[m
+       "buildResources": "build"[m
+     },[m
+     "files": [[m
+[31m-      "dist/**/*",[m
+[31m-      "!dist/**/*.map",[m
+[31m-      "package.json"[m
+[32m+[m[32m      "package.json",[m
+[32m+[m[32m      "dist/main.js",[m
+[32m+[m[32m      "dist/preload.js",[m
+[32m+[m[32m      "dist/engine.js",[m
+[32m+[m[32m      "dist/mcp.js",[m
+[32m+[m[32m      "dist/app.js",[m
+[32m+[m[32m      "dist/overlay.js",[m
+[32m+[m[32m      "dist/bridge.lua",[m
+[32m+[m[32m      "dist/app.html",[m
+[32m+[m[32m      "dist/overlay.html",[m
+[32m+[m[32m      "dist/base.css",[m
+[32m+[m[32m      "dist/app.css",[m
+[32m+[m[32m      "dist/overlay.css"[m
+     ],[m
+     "asarUnpack": [[m
+       "node_modules/koffi/**",[m
+       "dist/bridge.lua"[m
+     ],[m
+[31m-    "extraResources": [[m
+[31m-      {[m
+[31m-        "from": "vendor/PathOfBuilding-PoE2",[m
+[31m-        "to": "pob",[m
+[31m-        "filter": [[m
+[31m-          "src/**/*",[m
+[31m-          "runtime/**/*",[m
+[31m-          "LICENSE.md",[m
+[31m-          "!src/TreeData/**/*.png",[m
+[31m-          "!src/TreeData/**/*.jpg",[m
+[31m-          "!src/TreeData/**/*.zst",[m
+[31m-          "!**/.git*",[m
+[31m-          "!**/*.md"[m
+[31m-        ][m
+[31m-      },[m
+[31m-      {[m
+[31m-        "from": "vendor/PathOfBuilding-PoE2/LICENSE.md",[m
+[31m-        "to": "pob/LICENSE.md"[m
+[31m-      }[m
+[31m-    ],[m
+[32m+[m[32m    "beforePack": "./scripts/package-pob.cjs",[m
+[32m+[m[32m    "afterPack": "./scripts/check-package.cjs",[m
+     "win": {[m
+       "target": [[m
+         {[m
+[1mdiff --git a/scripts/check-package.cjs b/scripts/check-package.cjs[m
+[1mnew file mode 100644[m
+[1mindex 0000000..a7489c4[m
+[1m--- /dev/null[m
+[1m+++ b/scripts/check-package.cjs[m
+[36m@@ -0,0 +1,107 @@[m
+[32m+[m[32mconst assert = require('node:assert/strict');[m
+[32m+[m[32mconst { createHash } = require('node:crypto');[m
+[32m+[m[32mconst { readdirSync, readFileSync, existsSync } = require('node:fs');[m
+[32m+[m[32mconst { join, resolve, sep } = require('node:path');[m
+[32m+[m[32mconst { getRawHeader, extractFile } = require('@electron/asar');[m
+[32m+[m[32mconst { engineFiles, isPrivatePath } = require('./package-pob.cjs');[m
+[32m+[m
+[32m+[m[32mconst root = resolve(__dirname, '..');[m
+[32m+[m[32mconst readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));[m
+[32m+[m[32mconst checksum = (data) => createHash('sha256').update(data).digest('hex');[m
+[32m+[m[32mconst expectedApp = new Set([[m
+[32m+[m[32m  'package.json', 'dist/main.js', 'dist/preload.js', 'dist/engine.js', 'dist/mcp.js',[m
+[32m+[m[32m  'dist/app.js', 'dist/overlay.js', 'dist/bridge.lua', 'dist/app.html', 'dist/overlay.html',[m
+[32m+[m[32m  'dist/base.css', 'dist/app.css', 'dist/overlay.css',[m
+[32m+[m[32m]);[m
+[32m+[m[32mconst electronFiles = new Set([[m
+[32m+[m[32m  'chrome_100_percent.pak', 'chrome_200_percent.pak', 'd3dcompiler_47.dll', 'dxcompiler.dll', 'dxil.dll',[m
+[32m+[m[32m  'electron_wer.dll', 'ffmpeg.dll', 'icudtl.dat', 'LICENSE.electron.txt', 'LICENSES.chromium.html',[m
+[32m+[m[32m  'resources.pak', 'snapshot_blob.bin', 'v8_context_snapshot.bin', 'version',[m
+[32m+[m[32m  'vk_swiftshader.dll', 'vk_swiftshader_icd.json', 'vulkan-1.dll',[m
+[32m+[m[32m]);[m
+[32m+[m
+[32m+[m[32mfunction applicationFiles(entries, dependencies) {[m
+[32m+[m[32m  for (const name of entries) {[m
+[32m+[m[32m    if (expectedApp.has(name)) continue;[m
+[32m+[m[32m    const dependency = name.match(/^(?:node_modules\/(?:@[^/]+\/)?[^/]+\/)*node_modules\/((?:@[^/]+\/)?[^/]+)\/(.+)$/);[m
+[32m+[m[32m    assert.ok(dependency && dependencies.has(dependency[1]) && !isPrivatePath(name)[m
+[32m+[m[32m      && (!/\.(?:json|ya?ml|html?)$/i.test(name) || dependency[2] === 'package.json')[m
+[32m+[m[32m      && !/(?:^|\/)[^/]*(?:assisted-trade|mcp-profile|companion)[^/]*(?:\/|$)/i.test(dependency?.[2] ?? ''),[m
+[32m+[m[32m    'Unexpected application file: ' + name);[m
+[32m+[m[32m  }[m
+[32m+[m[32m  for (const name of expectedApp) assert.ok(entries.includes(name), 'Missing application file: ' + name);[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction diskFiles(folder, prefix = '') {[m
+[32m+[m[32m  return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {[m
+[32m+[m[32m    const name = prefix + entry.name;[m
+[32m+[m[32m    assert.ok(entry.isFile() || entry.isDirectory(), 'Unexpected filesystem entry: ' + name);[m
+[32m+[m[32m    return entry.isDirectory() ? diskFiles(join(folder, entry.name), name + '/') : [name];[m
+[32m+[m[32m  });[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction archivedFiles(files, prefix = '') {[m
+[32m+[m[32m  return Object.entries(files).flatMap(([base, entry]) => {[m
+[32m+[m[32m    const name = prefix + base;[m
+[32m+[m[32m    assert.ok(!entry.link, 'ASAR links are not allowed: ' + name);[m
+[32m+[m[32m    return entry.files ? archivedFiles(entry.files, name + '/') : [{ name, unpacked: !!entry.unpacked }];[m
+[32m+[m[32m  });[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction validate(appOutDir, projectDir = root) {[m
+[32m+[m[32m  const resources = join(appOutDir, 'resources');[m
+[32m+[m[32m  const archive = join(resources, 'app.asar');[m
+[32m+[m[32m  const allowedResources = new Set(['app.asar', 'app.asar.unpacked', 'pob', 'app-update.yml', 'elevate.exe']);[m
+[32m+[m[32m  const { productName } = readJson(join(projectDir, 'package.json'));[m
+[32m+[m[32m  for (const entry of readdirSync(appOutDir, { withFileTypes: true })) {[m
+[32m+[m[32m    if (entry.isDirectory()) {[m
+[32m+[m[32m      assert.ok(entry.name === 'resources' || entry.name === 'locales', 'Unexpected package directory: ' + entry.name);[m
+[32m+[m[32m    } else {[m
+[32m+[m[32m      assert.ok(entry.isFile() && (electronFiles.has(entry.name) || entry.name === productName + '.exe'), 'Unexpected package file: ' + entry.name);[m
+[32m+[m[32m    }[m
+[32m+[m[32m  }[m
+[32m+[m[32m  for (const name of diskFiles(join(appOutDir, 'locales'))) assert.match(name, /^[a-zA-Z0-9-]+\.pak$/);[m
+[32m+[m[32m  for (const name of readdirSync(resources)) assert.ok(allowedResources.has(name), 'Unexpected resource: ' + name);[m
+[32m+[m[32m  const lock = readJson(join(projectDir, 'package-lock.json'));[m
+[32m+[m[32m  const dependencies = new Map();[m
+[32m+[m[32m  for (const [location, meta] of Object.entries(lock.packages)) {[m
+[32m+[m[32m    if (!location.startsWith('node_modules/') || meta.dev) continue;[m
+[32m+[m[32m    const name = location.split(/(?:^|\/)node_modules\//).at(-1);[m
+[32m+[m[32m    const versions = dependencies.get(name) ?? new Set();[m
+[32m+[m[32m    versions.add(meta.version);[m
+[32m+[m[32m    dependencies.set(name, versions);[m
+[32m+[m[32m  }[m
+[32m+[m[32m  const entries = archivedFiles(getRawHeader(archive).header.files);[m
+[32m+[m[32m  applicationFiles(entries.map(({ name }) => name), dependencies);[m
+[32m+[m[32m  const extract = (name) => extractFile(archive, name.replaceAll('/', sep));[m
+[32m+[m[32m  for (const { name } of entries) {[m
+[32m+[m[32m    if (!name.startsWith('node_modules/') || !name.endsWith('/package.json')) continue;[m
+[32m+[m[32m    const metadata = JSON.parse(extract(name));[m
+[32m+[m[32m    const dependency = name.slice(0, -'/package.json'.length).split(/(?:^|\/)node_modules\//).at(-1);[m
+[32m+[m[32m    assert.ok(metadata.name === dependency && dependencies.get(dependency)?.has(metadata.version), 'Unexpected dependency version: ' + name);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const unpacked = archive + '.unpacked';[m
+[32m+[m[32m  assert.deepEqual(diskFiles(unpacked).sort(), entries.filter((entry) => entry.unpacked).map(({ name }) => name).sort(),[m
+[32m+[m[32m    'Unpacked files differ from the ASAR header');[m
+[32m+[m[32m  for (const name of expectedApp) {[m
+[32m+[m[32m    if (name === 'package.json') continue; // Electron Builder rewrites package metadata.[m
+[32m+[m[32m    assert.equal(checksum(extract(name)), checksum(readFileSync(join(projectDir, name))), 'Application bytes differ: ' + name);[m
+[32m+[m[32m  }[m
+[32m+[m
+[32m+[m[32m  const expectedEngine = engineFiles(projectDir).sort();[m
+[32m+[m[32m  assert.deepEqual(diskFiles(join(resources, 'pob')).sort(), expectedEngine, 'PoB package files differ from the Git allowlist');[m
+[32m+[m[32m  for (const name of expectedEngine) {[m
+[32m+[m[32m    assert.equal(checksum(readFileSync(join(resources, 'pob', name))), checksum(readFileSync(join(projectDir, 'vendor', 'PathOfBuilding-PoE2', name))),[m
+[32m+[m[32m      'PoB package bytes differ: ' + name);[m
+[32m+[m[32m  }[m
+[32m+[m[32m  const updater = join(resources, 'app-update.yml');[m
+[32m+[m[32m  if (existsSync(updater)) assert.ok(!/(?:token|password|credential|authorization|^\s*headers)\s*:/im.test(readFileSync(updater, 'utf8')), 'Private updater configuration');[m
+[32m+[m[32m  console.log(`Package verified: ${entries.length} ASAR files, ${expectedEngine.length} PoB files`);[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mmodule.exports = ({ appOutDir, packager }) => validate(appOutDir, packager.projectDir);[m
+[32m+[m[32mmodule.exports.applicationFiles = applicationFiles;[m
+[32m+[m[32mmodule.exports.validate = validate;[m
+[32m+[m
+[32m+[m[32mif (require.main === module) validate(resolve(process.argv[2] ?? join(root, 'release', 'win-unpacked')));[m
+[1mdiff --git a/scripts/package-pob.cjs b/scripts/package-pob.cjs[m
+[1mnew file mode 100644[m
+[1mindex 0000000..791c36f[m
+[1m--- /dev/null[m
+[1m+++ b/scripts/package-pob.cjs[m
+[36m@@ -0,0 +1,34 @@[m
+[32m+[m[32mconst assert = require('node:assert/strict');[m
+[32m+[m[32mconst { execFileSync } = require('node:child_process');[m
+[32m+[m[32mconst { join } = require('node:path');[m
+[32m+[m
+[32m+[m[32mconst enginePath = 'vendor/PathOfBuilding-PoE2';[m
+[32m+[m
+[32m+[m[32mfunction isPrivatePath(path) {[m
+[32m+[m[32m  return /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.git[^/]*|\.codex|\.aws|builds|profiles?|(?:credentials?|secrets?|tokens?)(?:[-_.][^/]+)?|companion\.json|settings\.xml|config\.toml|last-item\.json)(?:\/|$)|\.(?:xml|toml|pem|pfx|p12|key|log|bak|ini)$/i.test(path);[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mfunction engineFiles(root) {[m
+[32m+[m[32m  const cwd = join(root, enginePath);[m
+[32m+[m[32m  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });[m
+[32m+[m[32m  assert.equal(git('status', '--porcelain', '--untracked-files=no').trim(), '', 'The PoB engine has tracked local changes');[m
+[32m+[m[32m  const files = git('ls-files', '-z', '--', 'src', 'runtime', 'LICENSE.md').split('\0').filter(Boolean)[m
+[32m+[m[32m    .filter((name) => !isPrivatePath(name) && !/^src\/TreeData\/.*\.(?:png|jpg|zst)$/i.test(name) && !/^runtime\/.*\.exe$/i.test(name));[m
+[32m+[m[32m  assert.ok(files.includes('runtime/lua51.dll') && files.includes('src/HeadlessWrapper.lua'), 'PoB runtime and wrapper are required');[m
+[32m+[m[32m  return files;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m// Each tracked, reviewed input becomes an exact file mapping. User-generated files in[m
+[32m+[m[32m// the engine directory are outside the list even when they have a runtime extension.[m
+[32m+[m[32masync function beforePack({ packager }) {[m
+[32m+[m[32m  assert.ok(!packager.config.extraResources?.length, 'PoB is the only supported extra resource mapping');[m
+[32m+[m[32m  packager.config.extraResources = [{[m
+[32m+[m[32m    from: enginePath,[m
+[32m+[m[32m    to: 'pob',[m
+[32m+[m[32m    filter: engineFiles(packager.projectDir).map((name) => name.replace(/([*?{}\[\]()+!])/g, '[$1]')),[m
+[32m+[m[32m  }];[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32mmodule.exports = beforePack;[m
+[32m+[m[32mmodule.exports.engineFiles = engineFiles;[m
+[32m+[m[32mmodule.exports.isPrivatePath = isPrivatePath;[m
+[1mdiff --git a/scripts/pob-update-validation.mjs b/scripts/pob-update-validation.mjs[m
+[1mindex 2ef71ce..9b63bf6 100644[m
+[1m--- a/scripts/pob-update-validation.mjs[m
+[1m+++ b/scripts/pob-update-validation.mjs[m
+[36m@@ -203,7 +203,7 @@[m [mexport async function validate(phase) {[m
+   for (const command of ['npm.cmd test', 'npm.cmd run typecheck', 'npm.cmd run build']) {[m
+     execSync(command, { cwd: root, stdio: 'inherit' });[m
+   }[m
+[31m-  const output = join(root, 'dist', 'pob-update-validation');[m
+[32m+[m[32m  const output = join(root, 'local-validation', 'pob-update');[m
+   mkdirSync(output, { recursive: true });[m
+   const folder = mkdtempSync(join(output, phase + '-'));[m
+   const xml = exportFixture(folder);[m
+[1mdiff --git a/test/package-security.test.ts b/test/package-security.test.ts[m
+[1mnew file mode 100644[m
+[1mindex 0000000..af1621d[m
+[1m--- /dev/null[m
+[1m+++ b/test/package-security.test.ts[m
+[36m@@ -0,0 +1,39 @@[m
+[32m+[m[32mimport { createRequire } from 'node:module';[m
+[32m+[m[32mimport { describe, expect, it } from 'vitest';[m
+[32m+[m
+[32m+[m[32mconst require = createRequire(import.meta.url);[m
+[32m+[m[32mconst { applicationFiles } = require('../scripts/check-package.cjs') as {[m
+[32m+[m[32m  applicationFiles: (files: string[], dependencies: Set<string>) => void;[m
+[32m+[m[32m};[m
+[32m+[m[32mconst { isPrivatePath } = require('../scripts/package-pob.cjs') as {[m
+[32m+[m[32m  isPrivatePath: (path: string) => boolean;[m
+[32m+[m[32m};[m
+[32m+[m[32mconst application: string[] = require('../package.json').build.files;[m
+[32m+[m[32mconst dependencies = new Set(['builder-util-runtime', 'semver']);[m
+[32m+[m
+[32m+[m[32mdescribe('package privacy policy', () => {[m
+[32m+[m[32m  it('accepts the app and locked runtime dependency layouts', () => {[m
+[32m+[m[32m    expect(() => applicationFiles([[m
+[32m+[m[32m      ...application,[m
+[32m+[m[32m      'node_modules/builder-util-runtime/out/CancellationToken.js',[m
+[32m+[m[32m      'node_modules/builder-util-runtime/node_modules/semver/package.json',[m
+[32m+[m[32m    ], dependencies)).not.toThrow();[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  it.each([[m
+[32m+[m[32m    'dist/private-build.xml',[m
+[32m+[m[32m    'dist/mcp-profile/companion.json',[m
+[32m+[m[32m    'dist/assisted-trade-session.html',[m
+[32m+[m[32m    'dist/main.js.map',[m
+[32m+[m[32m    'node_modules/builder-util-runtime/config.toml',[m
+[32m+[m[32m    'node_modules/builder-util-runtime/profile.json',[m
+[32m+[m[32m    'node_modules/unknown/index.js',[m
+[32m+[m[32m  ])('rejects unexpected application entry %s', (file) => {[m
+[32m+[m[32m    expect(() => applicationFiles([...application, file], dependencies)).toThrow('Unexpected application file');[m
+[32m+[m[32m  });[m
+[32m+[m
+[32m+[m[32m  it.each(['src/Builds/local.xml', 'src/Settings.xml', 'runtime/.env.local', 'src/config.toml', 'runtime/private.pfx'])([m
+[32m+[m[32m    'excludes private PoB paths such as %s',[m
+[32m+[m[32m    (file) => expect(isPrivatePath(file)).toBe(true),[m
+[32m+[m[32m  );[m
+[32m+[m[32m});[m

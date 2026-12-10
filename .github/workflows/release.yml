@@ -69,6 +69,10 @@ jobs:
         working-directory: build-check
         run: npm run dist
 
+      - name: Verify packaged application contents
+        working-directory: build-check
+        run: npm run check:package
+
       - name: Create draft release
         working-directory: build-check
         shell: bash
